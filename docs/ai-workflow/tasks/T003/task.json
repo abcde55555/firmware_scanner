@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "task_id": "T003",
+  "revision": 1,
+  "mode": "implement",
+  "ready": true,
+  "title": "SPDX 3 fidelity and partition-aware BOM merge",
+  "user_goal": "Expose component evidence as SPDX 3 packages/files/relationships and merge multi-image scan results into one package BOM without losing partition identity.",
+  "scenario": {
+    "actor": "Firmware analyst packaging a multi-partition Android image",
+    "start": "A directory or archive of partition images",
+    "actions": ["Run the batch/merge entry point"],
+    "expected_result": "Per-image reports remain available and one merged CycloneDX/SPDX document preserves partition-qualified components, hashes, licenses and relations."
+  },
+  "baseline": {"kind": "git", "base_sha": "8e4b30bbdf3dacd2eb98182c77c5acb6c17a9fd6", "uncommitted_changes": "T001/T002 changes may be present", "source_refs": ["src/firmware_scanner/sbom/spdx3.py", "src/firmware_scanner/cli/app.py"]},
+  "scope": {"write_paths": ["src/firmware_scanner/sbom/spdx3.py", "src/firmware_scanner/sbom/merge.py", "src/firmware_scanner/sbom/generator.py", "src/firmware_scanner/batch.py", "src/firmware_scanner/cli/app.py", "tests/unit/test_sbom_generators.py", "tests/unit/test_sbom_merge.py", "tests/unit/test_android_coverage.py"], "preserve": ["Single-image CLI behavior and existing CycloneDX fields"], "exclusions": ["No remote push"]},
+  "rules": ["SPDX identifiers remain deterministic enough for repeatable runs.", "Merged BOM never collapses components across partitions."],
+  "dependencies": ["T001", "T002"],
+  "acceptance": [
+    {"id": "AC1", "given": "components with evidence locations and binary hashes", "when": "SPDX 3 is generated", "then": "file elements and hash/contains/relationship entries exist and package evidence is preserved", "verification": "unit test", "required": true, "requires_human": false},
+    {"id": "AC2", "given": "two or more per-image CycloneDX reports", "when": "merge runs", "then": "output has partition-qualified refs and all source records, licenses and dependency edges", "verification": "unit test", "required": true, "requires_human": false},
+    {"id": "AC3", "given": "a directory or tar of images", "when": "batch command runs", "then": "images are processed sequentially with per-image outputs and a merged bundle report, with unsafe archive members rejected", "verification": "unit test and dry-run fixture", "required": true, "requires_human": false}
+  ],
+  "verification": {"commands": ["pytest tests/unit/test_sbom_generators.py tests/unit/test_android_coverage.py -q", "pytest -q"], "entrypoint": "firmware-scanner analyze / batch", "data_refs": ["tests/unit/"], "limits": []},
+  "review_target": null
+}

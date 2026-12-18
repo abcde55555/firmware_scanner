@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "task_id": "T004",
+  "revision": 1,
+  "phase": "READY_FOR_INTEGRATION",
+  "updated_at_utc": "2026-12-18T02:56:29+00:00",
+  "workspace": "/home/kali/Desktop/work/project/firmware_scanner",
+  "head_sha": "8bb113e",
+  "summary": "Implemented bounded Android unpacking in core (bf84740), build-SPDX alignment and explicit Grype unavailable status in the AGPL workbench (8a86c9f), then rechecked the full FireTV bundle and Android 17 alignment.",
+  "blocker": null,
+  "next_action": "Review branch commits, the full-batch-final artifacts, and the independent workbench commit before integrating or pushing."
+}

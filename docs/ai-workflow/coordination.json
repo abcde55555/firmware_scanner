@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "project": {
+    "root": "/home/kali/Desktop/work/project/firmware_scanner",
+    "project_id": null,
+    "host_id": null
+  },
+  "models": {
+    "planner": {
+      "model": "gpt-6.1-sol",
+      "source": null
+    },
+    "worker": {
+      "model": "gpt-6-luna",
+      "thinking": "high",
+      "source": null
+    }
+  },
+  "authority": {
+    "source": {
+      "date": "2026-12-18",
+      "instruction": "可以，你来规划把所有问题都解决了吧。",
+      "scope": "Plan and implement T001-T004 locally, including the independent AGPL WAIRZ workbench, without pushing or merging into shared main."
+    },
+    "create_chats": false,
+    "message_new_chats": false,
+    "message_threads": [],
+    "worktrees": false,
+    "starting_state": null,
+    "local_integration": false
+  },
+  "assignments": {
+    "T001": {
+      "revision": 1,
+      "executor": "inline implementation in current session",
+      "workspace": "/home/kali/Desktop/work/project/firmware_scanner",
+      "branch": "codex/erofs-parser-fix",
+      "base_sha": "8e4b30bbdf3dacd2eb98182c77c5acb6c17a9fd6",
+      "candidate_sha": "766e34f",
+      "status": "READY_FOR_INTEGRATION",
+      "report": "docs/ai-workflow/tasks/T001/report-r1.md",
+      "integration": {
+        "status": "not_merged_to_main",
+        "user_accepted": false
+      }
+    },
+    "T002": {
+      "revision": 1,
+      "executor": "inline implementation in current session",
+      "workspace": "/home/kali/Desktop/work/project/firmware_scanner",
+      "branch": "codex/erofs-parser-fix",
+      "base_sha": "8e4b30bbdf3dacd2eb98182c77c5acb6c17a9fd6",
+      "candidate_sha": "485c992",
+      "follow_up_sha": "8bb113e",
+      "status": "READY_FOR_INTEGRATION",
+      "report": "docs/ai-workflow/tasks/T002/report-r1.md",
+      "integration": {
+        "status": "not_merged_to_main",
+        "user_accepted": false
+      }
+    },
+    "T003": {
+      "revision": 1,
+      "executor": "inline implementation in current session",
+      "workspace": "/home/kali/Desktop/work/project/firmware_scanner",
+      "branch": "codex/erofs-parser-fix",
+      "base_sha": "8e4b30bbdf3dacd2eb98182c77c5acb6c17a9fd6",
+      "candidate_sha": "4a20bcc",
+      "status": "READY_FOR_INTEGRATION",
+      "report": "docs/ai-workflow/tasks/T003/report-r1.md",
+      "integration": {
+        "status": "not_merged_to_main",
+        "user_accepted": false
+      }
+    },
+    "T004": {
+      "revision": 1,
+      "executor": "inline implementation in current session",
+      "workspace": "/home/kali/Desktop/work/project/firmware_scanner",
+      "branch": "codex/erofs-parser-fix",
+      "base_sha": "8e4b30bbdf3dacd2eb98182c77c5acb6c17a9fd6",
+      "candidate_sha": "bf84740",
+      "follow_up_sha": "8bb113e",
+      "companion_workspace": "/home/kali/Desktop/work/project/wairz-workbench",
+      "companion_branch": "main",
+      "companion_candidate_sha": "8a86c9f",
+      "status": "READY_FOR_INTEGRATION",
+      "report": "docs/ai-workflow/tasks/T004/report-r1.md",
+      "integration": {
+        "status": "not_merged_to_main",
+        "user_accepted": false
+      }
+    }
+  }
+}

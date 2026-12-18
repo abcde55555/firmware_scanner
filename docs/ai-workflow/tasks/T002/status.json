@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "task_id": "T002",
+  "revision": 1,
+  "phase": "READY_FOR_INTEGRATION",
+  "updated_at_utc": "2026-12-18T02:28:09+00:00",
+  "workspace": "/home/kali/Desktop/work/project/firmware_scanner",
+  "head_sha": "485c992",
+  "summary": "Canonical version states, retained raw-state evidence, conservative development/Git-describe handling, and SHA-1 plus SHA-256 binary evidence implemented and verified.",
+  "blocker": null,
+  "next_action": "Review commit 485c992 and inspect real component state counts in the full FireTV bundle."
+}

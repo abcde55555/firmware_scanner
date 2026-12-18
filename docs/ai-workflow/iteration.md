@@ -1,0 +1,40 @@
+# Current Iteration
+
+Goal: resolve the scanner gaps identified by the FireTV Android scan and the
+Android 17 build-SBOM comparison.
+
+## Work Packages
+
+- T001: full-filesystem discovery, kernel modules, Android boot/F2FS
+  recognition, coverage telemetry and explicit failure states.
+- T002: canonical version-state normalization, conflict preservation, SHA-1
+  evidence and development-snapshot classification.
+- T003: SPDX 3 file/relationship fidelity and partition-aware multi-image merge.
+- T004: build-SBOM alignment, Grype provider integration and duplicate-section
+  memory reduction.
+
+Dependencies: T002 and T003 depend on T001's discovered file inventory; T004
+uses the canonical BOM/evidence output.
+
+## Verification
+
+Run focused tests during each task, then full `pytest -q`, Ruff and mypy before
+integration. Real-FireTV rescan is required after the scanner changes if time
+allows.
+
+## Current Candidate State
+
+- T001 `766e34f`: full-tree discovery, `.modinfo`, boot/F2FS classification,
+  coverage telemetry.
+- T002 `485c992` + `8bb113e`: canonical version state, raw-state retention,
+  SHA-1 evidence, and boundary-safe development detection.
+- T003 `e4d0eac` + `4a20bcc`: SPDX 3 file relationship fidelity, safe batch,
+  partition-aware merge, and tar root-directory compatibility.
+- T004 `bf84740` (core) + `8a86c9f` (AGPL workbench): bounded memory unpacking,
+  build SPDX 2.3 alignment, and explicit Grype provider status.
+- Verification: core `pytest -q` -> `912 passed, 41 skipped`;
+  workbench `pytest -q` -> `28 passed`; workbench Ruff check/format pass.
+- Full 27-image FireTV batch completed: 3,433 records, 5,427 files indexed,
+  251 APKs, 186 kernel modules, 538.469 s, 1,027.8 MiB peak RSS.
+- Android 17 build-SBOM alignment: 973 path/name matches, 911 upstream
+  resolutions, 42 version conflicts, 26 CPE conflicts, 8 stale build CPEs.

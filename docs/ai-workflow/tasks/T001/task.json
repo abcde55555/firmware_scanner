@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "task_id": "T001",
+  "revision": 1,
+  "mode": "implement",
+  "ready": true,
+  "title": "Android filesystem coverage and explicit telemetry",
+  "user_goal": "Scan the complete Android filesystem instead of fixed directories, include kernel modules and overlay APKs, recognize Android boot/F2FS images, and report coverage and unsupported paths explicitly.",
+  "scenario": {
+    "actor": "Firmware analyst scanning an Android image set",
+    "start": "An EROFS/ext4 Android partition with overlay APKs, DLKM modules, build.prop files or boot/F2FS images",
+    "actions": ["Run firmware-scanner analyze on the partition or boot image"],
+    "expected_result": "All candidate files are discovered once, APKs and .ko modules are inventoried, boot/F2FS is classified explicitly, and the report contains machine-readable counts, limits and warnings."
+  },
+  "baseline": {
+    "kind": "git",
+    "base_sha": "8e4b30bbdf3dacd2eb98182c77c5acb6c17a9fd6",
+    "uncommitted_changes": "Existing untracked research documents and samples preserved",
+    "source_refs": ["docs/ai-workflow/project.md"]
+  },
+  "scope": {
+    "write_paths": [
+      "src/firmware_scanner/android/system_scanner.py",
+      "src/firmware_scanner/android/kernel_modules.py",
+      "src/firmware_scanner/firmware/formats/",
+      "src/firmware_scanner/firmware/unpacker.py",
+      "src/firmware_scanner/cli/app.py",
+      "src/firmware_scanner/core/config.py",
+      "src/firmware_scanner/sbom/cyclonedx.py",
+      "src/firmware_scanner/sbom/spdx3.py",
+      "src/firmware_scanner/sbom/generator.py",
+      "tests/unit/"
+    ],
+    "preserve": ["Existing EROFS behavior and tests", "Existing unrelated untracked files"],
+    "exclusions": ["Remote push or merge"]
+  },
+  "rules": [
+    "Unknown kernel-module versions remain unknown; srcversion/vermagic are evidence, not release versions.",
+    "Scan limits are explicit and never silently truncate coverage.",
+    "Android boot images must not be labeled as FatFs/RT-Thread/Zephyr by heuristic strings."
+  ],
+  "dependencies": [],
+  "acceptance": [
+    {"id": "AC1", "given": "an image containing /overlay APKs and /lib/modules/*.ko", "when": "scan runs", "then": "both are discovered and reported without fixed-directory blind spots", "verification": "unit fixtures and real FireTV odm/vendor_dlkm rescan", "required": true, "requires_human": false},
+    {"id": "AC2", "given": "a .ko module with .modinfo metadata", "when": "module is scanned", "then": "module name, vermagic, srcversion, license and depends are recorded and a missing release stays unknown", "verification": "unit test and real vendor_dlkm scan", "required": true, "requires_human": false},
+    {"id": "AC3", "given": "an Android boot image or F2FS image", "when": "format detection runs", "then": "Android boot/vendor_boot or F2FS is identified explicitly and no weak RTOS label is emitted", "verification": "unit tests", "required": true, "requires_human": false},
+    {"id": "AC4", "given": "a scan that reaches a configured limit or an unsupported filesystem", "when": "reports are generated", "then": "coverage counters, limit flags and warnings appear in JSON/XML/console output", "verification": "unit tests and analysis JSON inspection", "required": true, "requires_human": false}
+  ],
+  "verification": {
+    "commands": ["pytest tests/unit/test_android_coverage.py -q", "pytest -q"],
+    "entrypoint": "firmware-scanner analyze",
+    "data_refs": ["tests/unit/", "/home/kali/Desktop/work/project/Fire TV/work/firetv_SLMAIN14_1694N_images"],
+    "limits": ["No remote publishing"]
+  },
+  "review_target": null
+}

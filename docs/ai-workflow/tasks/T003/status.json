@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "task_id": "T003",
+  "revision": 1,
+  "phase": "READY_FOR_INTEGRATION",
+  "updated_at_utc": "2026-12-18T02:28:09+00:00",
+  "workspace": "/home/kali/Desktop/work/project/firmware_scanner",
+  "head_sha": "4a20bcc",
+  "summary": "SPDX 3 file/hash/license/relationship fidelity, deterministic identifiers, partition-aware CycloneDX/SPDX merging, and safe directory/tar batch entrypoint implemented and verified.",
+  "blocker": null,
+  "next_action": "Review commit e4d0eac and use firmware-scanner batch for the full image-set rescan."
+}

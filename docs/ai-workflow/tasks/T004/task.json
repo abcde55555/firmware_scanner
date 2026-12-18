@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "task_id": "T004",
+  "revision": 1,
+  "mode": "implement",
+  "ready": true,
+  "title": "Build SBOM alignment, Grype provider and bounded memory",
+  "user_goal": "Use build-stage SPDX SBOM as optional high-trust provenance, align it to scan evidence without overwriting target facts, add local Grype provider status, and reduce duplicate image-section memory usage.",
+  "scenario": {
+    "actor": "Firmware analyst comparing a target scan with an Android build SBOM",
+    "start": "A CycloneDX scan BOM and a build-stage SPDX 2.3 SBOM",
+    "actions": ["Run alignment and query local Grype/advisory providers"],
+    "expected_result": "Alignment report distinguishes SOURCE/UPSTREAM variants and conflicts, reports unmatched and stale CPEs, and scanner avoids retaining redundant large sections in memory."
+  },
+  "baseline": {"kind": "git", "base_sha": "8e4b30bbdf3dacd2eb98182c77c5acb6c17a9fd6", "uncommitted_changes": "T001-T003 changes may be present", "source_refs": ["/home/kali/Desktop/work/project/Fire TV/scans/android17-sbom-comparison-20261218.md", "/home/kali/Desktop/work/project/wairz-workbench"]},
+  "scope": {"write_paths": ["src/firmware_scanner/firmware/formats/android_system.py", "src/firmware_scanner/cli/app.py", "tests/unit/test_android_memory.py"], "preserve": ["Both MIT core and AGPL workbench license boundaries", "Existing BOM inputs", "Companion workbench changes are tracked in /home/kali/Desktop/work/project/wairz-workbench and are not copied into the MIT core repository"], "exclusions": ["No remote downloads of large databases without explicit update", "No cross-license source copying"]},
+  "rules": ["Build SBOM evidence never overwrites target scan version; conflicts are explicit.", "Grype absent DB is provider_unavailable, never zero vulnerability success.", "File alignment prefers hash, then normalized path, then name-only candidate."],
+  "dependencies": ["T001", "T002", "T003"],
+  "acceptance": [
+    {"id": "AC1", "given": "a build SPDX file with SOURCE/UPSTREAM/VARIANT_OF and installed files", "when": "align runs", "then": "report lists resolved upstream refs, path/hash/name match level and version/CPE conflicts", "verification": "unit tests and FireTV/Android17 fixture", "required": true, "requires_human": false},
+    {"id": "AC2", "given": "a missing or broken Grype DB", "when": "Grype provider runs", "then": "report records provider_unavailable with reason, not zero findings", "verification": "unit test with fake executable", "required": true, "requires_human": false},
+    {"id": "AC3", "given": "a large Android filesystem image", "when": "format unpacking runs", "then": "large APK/ELF payloads are not duplicated in full into FirmwareSection memory before the filesystem scanner", "verification": "unit test and memory fixture", "required": true, "requires_human": false}
+  ],
+  "verification": {"commands": [".venv/bin/python -m pytest -q (workbench)", "pytest -q (core)"], "entrypoint": "workbench CLI / firmware-scanner analyze", "data_refs": ["/var/run/vmblock-fuse/blockdir/TghPJv/snapi-sbom.spdx.json"], "limits": ["Large databases remain external and optional"]},
+  "review_target": null
+}

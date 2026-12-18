@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "task_id": "T002",
+  "revision": 1,
+  "mode": "implement",
+  "ready": true,
+  "title": "Version evidence normalization and conflict preservation",
+  "user_goal": "Make version state canonical after deduplication, preserve raw observed states, distinguish development snapshots from exact releases, and record file SHA-1 alongside SHA-256.",
+  "scenario": {
+    "actor": "Firmware analyst reviewing an SBOM",
+    "start": "Multiple component observations for the same name/file with different locations or version states",
+    "actions": ["Run analysis and export SBOM"],
+    "expected_result": "Each component has one canonical resolution state, raw state evidence remains traceable, development strings are not promoted to exact releases, and SHA-1 is available for build-SBOM alignment."
+  },
+  "baseline": {
+    "kind": "git",
+    "base_sha": "8e4b30bbdf3dacd2eb98182c77c5acb6c17a9fd6",
+    "uncommitted_changes": "T001 changes may be present",
+    "source_refs": ["src/firmware_scanner/android/provenance.py", "src/firmware_scanner/extraction/binary_inventory.py"]
+  },
+  "scope": {
+    "write_paths": [
+      "src/firmware_scanner/android/provenance.py",
+      "src/firmware_scanner/cli/app.py",
+      "src/firmware_scanner/extraction/binary_inventory.py",
+      "src/firmware_scanner/extraction/archive_metadata.py",
+      "src/firmware_scanner/extraction/elf_deep_extractor.py",
+      "src/firmware_scanner/sbom/version_semantics.py",
+      "src/firmware_scanner/android/system_scanner.py",
+      "src/firmware_scanner/android/kernel_modules.py",
+      "src/firmware_scanner/android/provenance.py",
+      "tests/unit/"
+    ],
+    "preserve": ["Existing exact release evidence and target-version precedence"],
+    "exclusions": ["Do not invent release versions from parent/package/SDK metadata"]
+  },
+  "rules": [
+    "Canonical state is derived from all observed state values; raw values are retained in an observed property when they differ.",
+    "Development, Git-describe, ABI-only and placeholder strings are not exact upstream releases.",
+    "SHA-1 is added only when raw binary bytes are available and is separate from SHA-256."
+  ],
+  "dependencies": ["T001"],
+  "acceptance": [
+    {"id": "AC1", "given": "a merged component with estimated-parent-package and unknown observations", "when": "deduplication finishes", "then": "one canonical state remains and raw states are retained as evidence", "verification": "unit test", "required": true, "requires_human": false},
+    {"id": "AC2", "given": "a version string with Git describe/development suffix", "when": "state is assigned", "then": "it is not labeled exact release", "verification": "unit test", "required": true, "requires_human": false},
+    {"id": "AC3", "given": "an ELF/APK/archive component with version metadata", "when": "component is emitted", "then": "version source/state is explicit and binary SHA-1/SHA-256 evidence is present when available", "verification": "unit test and sample scan", "required": true, "requires_human": false}
+  ],
+  "verification": {"commands": ["pytest tests/unit/test_android_coverage.py tests/unit/test_binary_accuracy.py -q", "pytest -q"], "entrypoint": "firmware-scanner analyze", "data_refs": ["tests/unit/"], "limits": []},
+  "review_target": null
+}

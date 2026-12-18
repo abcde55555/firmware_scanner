@@ -1,0 +1,60 @@
+# Project State and Source Index
+
+## Goal
+
+Make Firmware Scanner evidence-aware and complete across real Android firmware:
+discover all scannable files, preserve explicit version/identity provenance,
+surface coverage limits, merge multi-image scans, and integrate build-time
+SBOM evidence without overwriting target-observed facts.
+
+## Source Index
+
+- Product code: `src/firmware_scanner/`
+- Unit tests: `tests/unit/`
+- EROFS fix baseline: `8e4b30b` on `codex/erofs-parser-fix`
+- FireTV scan evidence and comparison:
+  `/home/kali/Desktop/work/project/Fire TV/scans/`
+- WAIRZ enrichment workbench:
+  `/home/kali/Desktop/work/project/wairz-workbench`
+
+## Verified Current Facts
+
+- EROFS metadata/directory/LZ4 compact parsing is fixed and byte-compared to
+  `dump.erofs`.
+- FireTV scan baseline improved from 322 to 3,260 component records; 78 are
+  `exact`.
+- Full-tree Android discovery now finds `odm_a`'s four overlay APKs and
+  `vendor_dlkm_a`'s 186 ELF kernel modules with `.modinfo` evidence.
+- Android boot/vendor_boot images are explicitly classified as
+  `Android Boot Image`; F2FS is explicitly marked unsupported instead of
+  receiving weak RTOS labels.
+- T002 canonicalizes component version states and records SHA-1 plus SHA-256
+  binary hashes while keeping development/Git-describe strings non-exact.
+- T003 emits SPDX 3 `software_File`/hash/license relationships and safe
+  partition-qualified CycloneDX/SPDX bundles through `firmware-scanner batch`.
+- T004 adds Android build-SPDX alignment and a local Grype provider in the
+  independent AGPL workbench. Missing Grype DBs return
+  `provider_unavailable` with null counts and exit code 2.
+- Android 17 build SBOM proves `SOURCE -> UPSTREAM` (`VARIANT_OF`) and
+  file-level `GENERATED_FROM`/`STATIC_LINK` are valuable build provenance.
+- Core unit suite is at `912 passed, 41 skipped` on final branch head
+  `8bb113e`; workbench suite is `28 passed` on commit `8a86c9f`.
+- Full FireTV batch (27 images) produced 3,433 records, 2,099 non-empty
+  versions, 5,427 indexed files, 251 APKs, and 186 kernel modules in 538.469 s
+  with 1,027.8 MiB measured peak RSS.
+- Android 17 alignment produced 973 path/name matches, 911 upstream
+  resolutions, 42 version conflicts, 26 CPE conflicts, and 8 stale build CPE
+  candidates without mutating scan BOMs.
+
+## Current Gaps
+
+- F2FS parsing and compressed `.ko.gz`/`.ko.xz`/`.ko.zst` decoding remain
+  intentionally unsupported and are reported explicitly.
+- Random-access APK scanning avoids buffering, so full-archive hashes are
+  emitted only when the raw bytes are already available.
+- The core CLI has no XML exporter; coverage is emitted in JSON, CycloneDX,
+  SPDX, and console output.
+- Grype executable is present, but no valid local vulnerability DB is
+  installed; the provider reports this condition rather than zero findings.
+- Remote push, merge to `main`, publication, and human acceptance are
+  intentionally untouched.
