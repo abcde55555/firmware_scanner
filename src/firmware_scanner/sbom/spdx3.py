@@ -51,7 +51,7 @@ class SPDX3Generator:
                 f"firmware-scanner:spdx3-document:{doc_seed}",
             )
         )
-        created_time = datetime.now(timezone.utc).isoformat()
+        created_time = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
         creation_info_id = f"urn:spdx:creationinfo:{doc_uuid}"
         tool_id = f"urn:spdx:tool:firmware-scanner-{__version__}"
@@ -63,7 +63,7 @@ class SPDX3Generator:
         # 1. CreationInfo
         creation_info: dict[str, Any] = {
             "type": "CreationInfo",
-            "spdxId": creation_info_id,
+            "@id": creation_info_id,
             "specVersion": self.SPEC_VERSION,
             "created": created_time,
             "createdBy": [tool_id],
@@ -76,7 +76,7 @@ class SPDX3Generator:
             "spdxId": tool_id,
             "creationInfo": creation_info_id,
             "name": "firmware-scanner",
-            "software_packageVersion": __version__,
+            "comment": f"firmware-scanner {__version__}",
         }
         graph.append(tool_elem)
 
@@ -115,7 +115,7 @@ class SPDX3Generator:
             "spdxId": root_package_id,
             "creationInfo": creation_info_id,
             "name": clean_fw_name,
-            "primaryPurpose": "firmware",
+            "software_primaryPurpose": "firmware",
             "verifiedUsing": root_hashes,
         }
         if arch_info or detected_rtos:
@@ -187,13 +187,15 @@ class SPDX3Generator:
                 ),
                 "license_evidence_unmapped": unmapped_licenses,
             }
+            if comp.vendor:
+                evidence_payload["vendor"] = comp.vendor
 
             pkg_elem: dict[str, Any] = {
                 "type": "software_Package",
                 "spdxId": pkg_id,
                 "creationInfo": creation_info_id,
                 "name": comp.name,
-                "primaryPurpose": self._map_primary_purpose(comp.component_type),
+                "software_primaryPurpose": self._map_primary_purpose(comp.component_type),
                 "comment": json.dumps(
                     evidence_payload,
                     sort_keys=True,
@@ -204,15 +206,13 @@ class SPDX3Generator:
             if release_version:
                 pkg_elem["software_packageVersion"] = release_version
 
-            if comp.vendor:
-                pkg_elem["suppliedBy"] = comp.vendor
             if purl:
                 pkg_elem["software_packageUrl"] = purl
             if comp.cpe:
                 pkg_elem["externalIdentifier"] = [
                     {
                         "type": "ExternalIdentifier",
-                        "externalIdentifierType": "cpe23Type",
+                        "externalIdentifierType": "cpe23",
                         "identifier": comp.cpe,
                     }
                 ]

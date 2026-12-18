@@ -354,6 +354,14 @@ ruff check src tests
 mypy src
 ```
 
+Validate generated files against the vendored official CycloneDX 1.5/1.6,
+SPDX 2.3, and SPDX 3.0.1 schemas; CycloneDX validation also enforces the
+ATV-SBOM root metadata fields and ASRock properties:
+
+```bash
+python tools/validate_sbom.py reports/*.json
+```
+
 Optional integrations:
 
 ```bash

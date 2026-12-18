@@ -12,6 +12,13 @@ from typing import Any
 
 from firmware_scanner import __version__
 
+_REQUIRED_ASROCK_PROPERTIES = (
+    "asrock:chip-model",
+    "asrock:build-date",
+    "asrock:build-id",
+    "asrock:target-product",
+)
+
 
 def _unique_partition_names(
     documents: list[dict[str, Any]],
@@ -35,12 +42,50 @@ def _unique_partition_names(
     return names
 
 
+def _exported_metadata_properties(document: dict[str, Any]) -> dict[str, str]:
+    """Read non-empty root metadata properties from one source BOM."""
+    metadata = document.get("metadata")
+    if not isinstance(metadata, dict):
+        return {}
+    containers = []
+    component = metadata.get("component")
+    if isinstance(component, dict):
+        containers.append(component.get("properties", []))
+    containers.append(metadata.get("properties", []))
+    result: dict[str, str] = {}
+    for properties in containers:
+        if not isinstance(properties, list):
+            continue
+        for prop in properties:
+            if not isinstance(prop, dict):
+                continue
+            name = str(prop.get("name") or "").strip()
+            value = str(prop.get("value") or "").strip()
+            if name and value:
+                result[name] = value
+    return result
+
+
+def _metadata_donor(boms: list[dict[str, Any]]) -> dict[str, Any]:
+    """Use the richest source BOM as the metadata donor for the bundle."""
+    if not boms:
+        return {}
+    return max(
+        boms,
+        key=lambda bom: (
+            len(bom.get("components", [])) if isinstance(bom.get("components"), list) else 0
+        ),
+    )
+
+
 def merge_cyclonedx_boms(
     boms: list[dict[str, Any]],
     *,
     partitions: list[str] | None = None,
     firmware_name: str = "firmware-bundle",
     sources: list[dict[str, Any]] | None = None,
+    firmware_version: str | None = None,
+    metadata_overrides: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Merge per-image CycloneDX BOMs without collapsing partition records."""
     partition_names = _unique_partition_names(boms, partitions)
@@ -138,8 +183,70 @@ def merge_cyclonedx_boms(
     )
     bundle_uuid = uuid.uuid5(uuid.NAMESPACE_URL, f"firmware-scanner:bundle:{bundle_seed}")
     bundle_ref = f"bundle:{firmware_name}"
+    timestamp = datetime.now(timezone.utc).isoformat()
+    donor = _metadata_donor(boms)
+    donor_metadata = donor.get("metadata") if isinstance(donor.get("metadata"), dict) else {}
+    donor_root = (
+        donor_metadata.get("component") if isinstance(donor_metadata.get("component"), dict) else {}
+    )
+    donor_properties = _exported_metadata_properties(donor)
+    donor_lifecycles = donor_metadata.get("lifecycles")
+    lifecycles = (
+        copy.deepcopy(donor_lifecycles)
+        if isinstance(donor_lifecycles, list)
+        and donor_lifecycles
+        and all(isinstance(item, dict) for item in donor_lifecycles)
+        else [{"phase": "build"}]
+    )
+    explicit_version = str(firmware_version or "").strip()
+    component_version = (
+        explicit_version
+        or str(donor_root.get("version") or "").strip()
+        or str(donor_properties.get("asrock:build-id") or "").strip()
+        or "unknown"
+    )
+    asrock_values = {
+        "asrock:chip-model": (
+            str(donor_properties.get("asrock:chip-model") or "").strip() or "unknown"
+        ),
+        "asrock:build-date": (
+            str(donor_properties.get("asrock:build-date") or "").strip() or timestamp
+        ),
+        "asrock:build-id": (
+            explicit_version
+            or str(donor_properties.get("asrock:build-id") or "").strip()
+            or "unknown"
+        ),
+        "asrock:target-product": (
+            str(donor_properties.get("asrock:target-product") or "").strip() or firmware_name
+        ),
+    }
+    for name, value in (metadata_overrides or {}).items():
+        text = str(value).strip()
+        if name in asrock_values and text:
+            asrock_values[name] = text
+    bundle_properties = [
+        {"name": name, "value": asrock_values[name]} for name in _REQUIRED_ASROCK_PROPERTIES
+    ]
+    bundle_properties.extend(
+        [
+            {
+                "name": "firmware:bundle:partitions",
+                "value": json.dumps(partition_names, ensure_ascii=False),
+            },
+            {
+                "name": "firmware:bundle:sources",
+                "value": json.dumps(
+                    source_entries,
+                    sort_keys=True,
+                    ensure_ascii=False,
+                ),
+            },
+        ]
+    )
     metadata = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": timestamp,
+        "lifecycles": lifecycles,
         "tools": {
             "components": [
                 {
@@ -149,24 +256,13 @@ def merge_cyclonedx_boms(
                 }
             ]
         },
+        "properties": list(bundle_properties),
         "component": {
             "bom-ref": bundle_ref,
             "type": "firmware",
             "name": firmware_name,
-            "properties": [
-                {
-                    "name": "firmware:bundle:partitions",
-                    "value": json.dumps(partition_names, ensure_ascii=False),
-                },
-                {
-                    "name": "firmware:bundle:sources",
-                    "value": json.dumps(
-                        source_entries,
-                        sort_keys=True,
-                        ensure_ascii=False,
-                    ),
-                },
-            ],
+            "version": component_version,
+            "properties": list(bundle_properties),
         },
     }
 
@@ -217,9 +313,9 @@ def merge_spdx3_documents(
     graph: list[dict[str, Any]] = [
         {
             "type": "CreationInfo",
-            "spdxId": creation_info_id,
+            "@id": creation_info_id,
             "specVersion": "3.0.1",
-            "created": datetime.now(timezone.utc).isoformat(),
+            "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "createdBy": [tool_id],
         },
         {
@@ -227,7 +323,7 @@ def merge_spdx3_documents(
             "spdxId": tool_id,
             "creationInfo": creation_info_id,
             "name": "firmware-scanner",
-            "software_packageVersion": __version__,
+            "comment": f"firmware-scanner {__version__}",
         },
         {
             "type": "SpdxDocument",
@@ -243,7 +339,7 @@ def merge_spdx3_documents(
         "spdxId": bundle_package_id,
         "creationInfo": creation_info_id,
         "name": firmware_name,
-        "primaryPurpose": "firmware",
+        "software_primaryPurpose": "firmware",
         "comment": json.dumps(
             {"partitions": partition_names},
             sort_keys=True,

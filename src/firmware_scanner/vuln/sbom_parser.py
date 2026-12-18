@@ -17,9 +17,7 @@ def is_sbom_file(path: Path) -> bool:
             return True
         if '"spdxVersion"' in head:
             return True
-        if '"@context"' in head and 'spdx' in head.lower():
-            return True
-        return False
+        return '"@context"' in head and "spdx" in head.lower()
     except (OSError, UnicodeDecodeError):
         return False
 
@@ -37,13 +35,26 @@ def parse_sbom_to_components(path: Path) -> tuple[list[Component], dict]:
     # Check for SPDX 3.0.1 (JSON-LD graph)
     if "@graph" in bom:
         components = []
-        for elem in bom.get("@graph", []):
+        graph = bom.get("@graph", [])
+        agents = {
+            elem.get("spdxId"): str(elem.get("name") or "").strip()
+            for elem in graph
+            if isinstance(elem, dict)
+            and elem.get("type") in {"Organization", "Person", "SoftwareAgent", "Agent"}
+            and isinstance(elem.get("spdxId"), str)
+            and elem.get("name")
+        }
+        for elem in graph:
+            if not isinstance(elem, dict):
+                continue
             elem_type = elem.get("type", "")
             if elem_type in ("software_Package", "Package", "SoftwarePackage"):
                 name = elem.get("name", "")
                 if not name:
                     continue
-                purpose = elem.get("primaryPurpose", "library")
+                purpose = (
+                    elem.get("software_primaryPurpose") or elem.get("primaryPurpose") or "library"
+                )
 
                 # If this is the root firmware package, store in metadata
                 if purpose in ("firmware", "filesystemImage") and "firmware_path" not in meta:
@@ -56,15 +67,31 @@ def parse_sbom_to_components(path: Path) -> tuple[list[Component], dict]:
                 version = elem.get("software_packageVersion") or elem.get("packageVersion") or ""
                 purl = elem.get("software_packageUrl") or elem.get("purl") or ""
                 supplied_by = elem.get("suppliedBy", "")
+                vendor = ""
+                if isinstance(supplied_by, str):
+                    vendor = agents.get(supplied_by, supplied_by)
+                elif isinstance(supplied_by, dict):
+                    vendor = str(supplied_by.get("name") or "")
+                if not vendor:
+                    comment = elem.get("comment", "")
+                    if isinstance(comment, str):
+                        try:
+                            parsed_comment = json.loads(comment)
+                        except ValueError:
+                            parsed_comment = {}
+                        if isinstance(parsed_comment, dict):
+                            vendor = str(parsed_comment.get("vendor") or "")
 
-                components.append(Component(
-                    name=name,
-                    vendor=supplied_by if isinstance(supplied_by, str) else "",
-                    resolved_version=version,
-                    component_type=purpose,
-                    purl=purl,
-                    description=elem.get("description", ""),
-                ))
+                components.append(
+                    Component(
+                        name=name,
+                        vendor=vendor,
+                        resolved_version=version,
+                        component_type=purpose,
+                        purl=purl,
+                        description=elem.get("description", ""),
+                    )
+                )
         return components, meta
 
     # Check for SPDX 2.x
@@ -80,12 +107,14 @@ def parse_sbom_to_components(path: Path) -> tuple[list[Component], dict]:
                 if ref.get("referenceType") == "purl":
                     purl = ref.get("referenceLocator", "")
                     break
-            components.append(Component(
-                name=name,
-                resolved_version=version,
-                component_type="library",
-                purl=purl,
-            ))
+            components.append(
+                Component(
+                    name=name,
+                    resolved_version=version,
+                    component_type="library",
+                    purl=purl,
+                )
+            )
         return components, meta
 
     # CycloneDX structure (1.5 / 1.6)
@@ -149,16 +178,17 @@ def parse_sbom_to_components(path: Path) -> tuple[list[Component], dict]:
             if isinstance(prop, dict) and prop.get("name")
         ]
 
-        components.append(Component(
-            name=name,
-            vendor=publisher,
-            resolved_version=version,
-            component_type=comp_type,
-            purl=purl,
-            cpe=cpe,
-            licenses=licenses_list,
-            properties=properties,
-        ))
+        components.append(
+            Component(
+                name=name,
+                vendor=publisher,
+                resolved_version=version,
+                component_type=comp_type,
+                purl=purl,
+                cpe=cpe,
+                licenses=licenses_list,
+                properties=properties,
+            )
+        )
 
     return components, meta
-

@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Add missing `metadata.lifecycles` and root `version` plus the four required
+  ASRock properties to merged CycloneDX bundles
+- Correct SPDX 3.0.1 output for official schema compliance: `CreationInfo`
+  uses `@id` and UTC `Z` timestamps, Tool uses `comment`, package purpose uses
+  `software_primaryPurpose`, CPE identifiers use `cpe23`, and unsupported
+  string `suppliedBy` values are removed from package objects
+- Preserve vendor evidence in SPDX package comments and update the internal
+  SPDX 3 parser for the corrected profile field names
+
+### Validation
+- Add vendored official CycloneDX 1.5/1.6, SPDX 2.3, and SPDX 3.0.1 schemas
+- Add regression tests that validate both single-image and merged documents
+- Add `tools/validate_sbom.py` and validate the full FireTV output set
+
 ## [0.39.0] - 2026-12-18
 
 ### Added

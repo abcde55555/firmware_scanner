@@ -43,3 +43,6 @@ allows.
 - Release decision: user accepted the candidate for merge into `origin/main`
   and release tag `v0.39.0`. The production capability remains single-firmware
   scanning without build-SBOM fusion.
+- Post-`v0.39.0` fix branch `fix/sbom-validation`: merged CycloneDX metadata and
+  SPDX 3.0.1 serialization now pass official schema validation; regression
+  tests and `tools/validate_sbom.py` are available for future verification.

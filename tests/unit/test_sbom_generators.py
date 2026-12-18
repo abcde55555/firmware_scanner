@@ -436,6 +436,7 @@ def test_sbom_parser_supports_cyclonedx_1_6_and_spdx_3_0_1(tmp_path):
     spdx_comps, _spdx_meta = parse_sbom_to_components(spdx_path)
     assert len(spdx_comps) == 2
     assert any(c.name == "busybox" and c.resolved_version == "1.35.0" for c in spdx_comps)
+    assert next(c for c in spdx_comps if c.name == "busybox").vendor == "BusyBox"
     assert any(c.name == "libsqlite.so" and c.resolved_version == "3.40.1" for c in spdx_comps)
 
 

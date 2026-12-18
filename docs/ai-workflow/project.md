@@ -53,6 +53,10 @@ fused into the production SBOM.
 - Release `v0.39.0` contains this accepted work; the production scanner remains
   a single-firmware SBOM source and build-stage alignment remains evaluation
   only.
+- Post-release validation found and fixed CycloneDX merged-root metadata gaps
+  and SPDX 3.0.1 schema violations. The fix branch adds official schema tests,
+  vendored schemas, and `tools/validate_sbom.py`; the full FireTV output set
+  was regenerated and validated.
 
 ## Current Gaps
 
