@@ -109,6 +109,19 @@ firmware-scanner analyze firmware.img -f sbom -o firmware.cdx.json
 firmware-scanner analyze firmware.img -f spdx -o firmware.spdx.json
 ```
 
+### Batch Android images
+
+```bash
+# Directory or tar of partition images; outputs stay per-image plus merged bundles
+firmware-scanner batch images/ --output bundle/ --no-deep
+```
+
+Batch mode scans images sequentially, keeps coverage and version evidence
+per partition, and writes merged CycloneDX 1.6 and SPDX 3.0.1 bundles together
+with a machine-readable `batch-summary.json`. Tar inputs are validated before
+extraction: absolute paths, `..`, symlinks, hardlinks, and special members are
+rejected.
+
 ### Inspect or unpack before analysis
 
 ```bash
@@ -195,6 +208,8 @@ the evidence tier and resolution scope attached to each component.
 | `estimated-aosp-release` | A source tree declares a release, but the target binary is not independently proven |
 | `estimated-platform-build` | The component belongs to an Android image build; this is not an upstream library release |
 | `estimated-parent-package` | The version belongs to a containing APK, APEX, or package |
+| `estimated` | A version was observed or inferred, but does not meet the exact-release evidence threshold |
+| `unclassified` | A version is present without enough scanner evidence to assign a stronger tier |
 | `equivalence-class` | Multiple releases cannot be distinguished from the available evidence |
 | `conflict-unresolved` | Contradictory evidence was retained and no version was selected |
 | `unknown` | The component is identified but no target release can be claimed |
@@ -223,7 +238,8 @@ semantics. Integrity verification is enabled by default.
 - Raw `.bin`, `.img`, and `.fw`
 - ELF images
 - Intel HEX and Motorola S-Record
-- Android system images, `super.img`, OTA, APEX, and APK
+- Android system images, `super.img`, Android boot/vendor_boot, OTA, APEX, APK, and EROFS
+- F2FS images are recognized explicitly and reported as unsupported rather than assigned a weak filesystem/RTOS guess
 - Allwinner PhoenixSuit/LiveSuite images
 - FIT and U-Boot-oriented containers
 - ESP-IDF images

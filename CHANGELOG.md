@@ -5,6 +5,51 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.39.0] - 2026-12-18
+
+### Added
+- Add full-tree Android filesystem discovery with machine-readable coverage
+  totals, limits, skip reasons, and explicit fallback/unsupported states
+- Inventory ELF `.modinfo` kernel modules without treating `vermagic` or
+  `srcversion` as upstream release versions
+- Recognize Android boot/vendor_boot images and F2FS images explicitly so they
+  are not misclassified by weak RTOS heuristics
+- Add `firmware-scanner batch` for sequential directory/tar image sets, safe
+  archive validation, per-image outputs, and partition-qualified CycloneDX and
+  SPDX merged bundles
+- Emit SPDX 3.0.1 `software_File` records with SHA-1/SHA-256 hashes, evidence
+  locations, license expressions, and file relationships
+- Record SHA-1 binary evidence alongside SHA-256 when raw bytes are available
+
+### Changed
+- Normalize merged components to one canonical version resolution state while
+  preserving differing raw states in `firmware:version:resolution-state:observed`
+- Keep development snapshots and Git-describe strings out of `exact`, with
+  token-boundary matching so vendor names containing `device` are not treated
+  as development builds
+- Avoid copying large APK/ELF payloads into unpacked sections; scan them
+  directly from the filesystem reader and slice embedded filesystems one at a
+  time
+- Keep production SBOM generation single-firmware only; build-stage SPDX
+  alignment remains an optional external evaluation path
+
+### Fixed
+- Fix EROFS superblock/inode/data-layout parsing, inline and flat-inline
+  files, compact LZ4 compressed inodes, and compressed-order decoding
+- Preserve only one canonical resolution state after component deduplication
+- Reject absolute paths, path traversal, symlinks, hardlinks, and special
+  members in batch tar archives while accepting safe root directory entries
+- Propagate Grype database unavailability as `provider_unavailable` with null
+  counts rather than reporting zero vulnerabilities in the independent WAIRZ
+  workbench
+
+### Validation
+- Core: `912 passed, 41 skipped`
+- Independent WAIRZ workbench: `28 passed`; Ruff check/format pass
+- FireTV 27-image batch: 3,433 merged records, 5,427 indexed files, 251 APKs,
+  186 kernel modules; 538.469 s and 1,027.8 MiB measured peak RSS
+- Packaged rule data unchanged; rule lock remains `builtin-2026.11.23.1`
+
 ## [0.38.0] - 2026-11-23
 
 ### Added
