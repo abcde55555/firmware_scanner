@@ -13,6 +13,7 @@
 [![CycloneDX](https://img.shields.io/badge/CycloneDX-1.6-0b7285?style=flat-square)](https://cyclonedx.org/)
 [![SPDX](https://img.shields.io/badge/SPDX-3.0.1-2563eb?style=flat-square)](https://spdx.dev/)
 
+[Demo](#demo) ·
 [Quick start](#quick-start) ·
 [How it works](#how-it-works) ·
 [Version evidence](#version-evidence) ·
@@ -23,14 +24,39 @@
 </div>
 
 Firmware Scanner inspects firmware without executing binaries from the target.
-It recursively unpacks images, identifies architectures and RTOS families,
-inventories components and versions, records evidence, and exports CycloneDX,
-SPDX, HTML, JSON, and vulnerability reports.
+It recursively unpacks Android and embedded images, identifies architecture,
+RTOS, and platform families, inventories components and evidence-backed
+versions, and builds partition-aware CycloneDX and SPDX SBOMs. Generated
+documents are checked against vendored official schemas, and OSV matching
+separates direct structured-package matches from distribution/heuristic
+candidates.
 
 > [!NOTE]
 > Use Firmware Scanner only with firmware and artifacts you are authorized to
 > inspect. The tool performs read-only static analysis and does not emulate or
 > run target binaries.
+
+## Demo
+
+<p align="center">
+  <img src="docs/assets/firmware-scanner-demo.gif" alt="Animated terminal demo: scanning an ESP-IDF image, generating CycloneDX and SPDX SBOMs, and validating them against official schemas" width="880">
+</p>
+
+This short animated terminal capture shows a real static-analysis run on an
+ESP-IDF image, followed by schema validation of the generated BOMs:
+
+```bash
+firmware-scanner analyze firmware.bin -f all -o reports/demo
+
+python tools/validate_sbom.py \
+  reports/demo/firmware_sbom.json \
+  reports/demo/firmware_cyclonedx_1.6.json \
+  reports/demo/firmware_spdx_3.0.1.json
+```
+
+The demo uses generic filenames and relative output paths only; no host,
+username, or absolute local directory is shown. The target firmware is never
+executed. See [Quick Start](#quick-start) for installation and full options.
 
 ## Why Firmware Scanner?
 
@@ -41,22 +67,24 @@ to the evidence that supports it.
 
 | Capability | What it does |
 |---|---|
-| **Firmware-aware unpacking** | Handles Android, embedded Linux, RTOS images, U-Boot/FIT, archives, compressed containers, and nested artifacts |
-| **Static component recovery** | Uses ELF symbols, imports, version APIs, read-only objects, source paths, language metadata, binary signatures, and package archives |
+| **Firmware-aware unpacking** | Handles Android system, `super.img`, boot/vendor_boot, OTA, APEX, APK, EROFS, embedded Linux, RTOS images, U-Boot/FIT, ESP-IDF, archives, compressed containers, and nested artifacts |
+| **Static component recovery** | Uses ELF symbols, imports, version APIs, read-only objects, source paths, language metadata, binary signatures, Android manifests, DEX metadata, package archives, and SDK properties |
 | **Evidence-aware versions** | Distinguishes exact releases, estimates, source revisions, parent-package versions, platform builds, conflicts, and unknown |
+| **Android SBOM graph** | Models each APK as an `application` component, links embedded native, Maven/SDK and DEX-discovered dependencies to the parent APK, and preserves partition-qualified edges in merged bundles |
+| **Standards and format validation** | Emits CycloneDX 1.5/1.6 and SPDX 3.0.1, preserves vendor and evidence fields, and validates documents against vendored official CycloneDX, SPDX 2.3, and SPDX 3.0.1 JSON Schemas |
+| **Tiered OSV matching** | Normalizes package names, queries Maven components by full PURL, validates cached queries, deduplicates scannable component identities, and separates `high-confidence` from `distribution-candidate` findings in JSON, HTML, VEX, and CLI output |
 | **Reference database support** | Integrates pinned BLintDB identity candidates and NIST NSRL exact-file evidence without overwriting target versions |
-| **Reproducible output** | Presents CycloneDX 1.6, SPDX 3.0.1, raw JSON, HTML, VEX, input hashes, rule lock hashes, and database provenance |
+| **Reproducible output** | Presents CycloneDX 1.5/1.6, SPDX 3.0.1, partition-qualified merged bundles, raw JSON, HTML, VEX, input hashes, rule lock hashes, and database provenance |
 | **Extensible analysis** | Adds firmware formats, extractors, RTOS plugins, external rule packs, and optional radare2/Ghidra analysis |
 
 ## At a Glance
 
 | Inputs and formats | Analysis | Outputs |
 |---|---|---|
-| Raw images, ELF, Intel HEX, S-Record | Architecture and endianness detection | CycloneDX 1.6 |
-| Android system, `super.img`, APEX, APK, OTA | RTOS and platform identification | SPDX 3.0.1 |
-| Allwinner IMAGEWTY, FIT/U-Boot, ESP-IDF | Component and dependency inventory | Standalone HTML |
-| Compressed/archive containers | Evidence-scoped version resolution | Raw JSON and VEX |
-| Embedded filesystems and nested files | OSV vulnerability matching | Operator dashboard and scan logs |
+| Raw images, ELF, Intel HEX, S-Record | Architecture, endianness, RTOS, and platform detection | CycloneDX 1.5/1.6 |
+| Android system, `super.img`, boot/vendor_boot, OTA, APEX, APK, EROFS | Evidence-scoped component/version recovery and APK dependency graph | SPDX 3.0.1 |
+| Allwinner IMAGEWTY, FIT/U-Boot, ESP-IDF, compressed/archive inputs | Partition-aware batch merge and coverage/evidence reporting | Merged CycloneDX 1.6 and SPDX 3.0.1 bundles |
+| Embedded filesystems and nested files | Normalized OSV matching with deduplication and confidence tiers | Standalone HTML, raw JSON, VEX, and schema validation reports |
 
 ## Quick Start
 
@@ -109,10 +137,21 @@ firmware-scanner analyze firmware.img -f sbom -o firmware.cdx.json
 firmware-scanner analyze firmware.img -f spdx -o firmware.spdx.json
 ```
 
+Validate the generated BOMs against the vendored official schemas:
+
+```bash
+python tools/validate_sbom.py \
+  reports/firmware_sbom.json \
+  reports/firmware_cyclonedx_1.6.json \
+  reports/firmware_spdx_3.0.1.json
+```
+
 Android APKs are emitted as `application` components. Embedded native
 libraries, Maven/SDK metadata and DEX-discovered libraries are emitted as
 separate components, with CycloneDX `dependsOn` edges and SPDX 3.0.1
-`dependsOn` relationships from the parent APK.
+`dependsOn` relationships from the parent APK. Duplicate `bom-ref` values are
+disambiguated deterministically so every component record can be referenced
+unambiguously.
 
 ### Batch Android images
 
@@ -125,7 +164,8 @@ Batch mode scans images sequentially, keeps coverage and version evidence
 per partition, and writes merged CycloneDX 1.6 and SPDX 3.0.1 bundles together
 with a machine-readable `batch-summary.json`. Tar inputs are validated before
 extraction: absolute paths, `..`, symlinks, hardlinks, and special members are
-rejected.
+rejected. Partition-qualified APK dependency edges are preserved in both
+merged bundles.
 
 ### Inspect or unpack before analysis
 
@@ -171,13 +211,18 @@ scannable component records are consolidated while retaining occurrence,
 partition, and evidence-location provenance. Source revision, parent-package,
 and platform-build estimates remain non-exact; `unclassified` versions are
 eligible only for non-development components with a structured package URL.
+Cached results are reused only when the stored query matches the current
+package name, version, ecosystem, or PURL.
 
 Results are reported in two tiers. `high-confidence` findings are direct
 structured-ecosystem matches (for example Maven CVE/GHSA records).
 `distribution-candidate` findings are matches derived from Linux distribution
 advisories for generic components and require backport/patch verification.
 JSON, HTML, VEX, and CLI summaries report deduplicated component matches,
-unique advisories, and both tiers separately.
+unique advisories, and both tiers separately. Result rows include
+`component_occurrences`, `evidence_locations`, `partitions`, and a per-finding
+`match_tier`; VEX entries expose `firmware:vulnerability:match-tier`
+(`high-confidence`, `distribution-candidate`, or `mixed`).
 
 ## How It Works
 
@@ -186,7 +231,7 @@ flowchart LR
     A[Firmware image] --> B[Format routing]
     B --> C[Recursive unpack]
     C --> D[Architecture + RTOS]
-    C --> E[ELF / APK / APEX / archives / metadata]
+    C --> E[ELF / APK / APEX / DEX / archives / metadata]
     E --> F[Identity evidence]
     E --> G[Version evidence]
     F --> H[Evidence resolver]
@@ -194,8 +239,10 @@ flowchart LR
     I[Rule lock] --> H
     J[BLintDB / NSRL] --> H
     H --> K[Component inventory]
-    K --> L[CycloneDX / SPDX / HTML / JSON]
-    K --> M[OSV / VEX]
+    K --> L[CycloneDX / SPDX / HTML / JSON / VEX]
+    L --> N[Vendored official schema validation]
+    K --> M[OSV normalized matching + identity dedup]
+    M --> O[High-confidence / distribution candidates]
 ```
 
 The analysis pipeline is:
@@ -207,8 +254,12 @@ The analysis pipeline is:
    package definitions, and optional reference databases.
 5. Resolve versions with the strongest available evidence and explicit
    abstention when evidence conflicts or is incomplete.
-6. Deduplicate findings while preserving locations and provenance.
-7. Generate standards-based reports and machine-readable operator artifacts.
+6. Deduplicate component identities and queries while preserving occurrence,
+   evidence locations, partitions, and provenance.
+7. Generate standards-based reports and machine-readable operator artifacts,
+   including APK-to-embedded-component dependency edges.
+8. Validate CycloneDX/SPDX structures against vendored official schemas, and
+   present OSV results with unique advisory counts and confidence tiers.
 
 ## Version Evidence
 
@@ -231,6 +282,11 @@ the evidence tier and resolution scope attached to each component.
 
 Outputs also retain source paths, file offsets, symbol sets, hashes, component
 relationships, rule versions, and database digests where available.
+
+For vulnerability matching, `unclassified` is accepted only when the version is
+non-development and the component carries a structured package URL such as
+Maven; generic ELF components with unconfirmed versions remain excluded from
+automatic querying.
 
 ## Reference Databases
 
@@ -286,9 +342,28 @@ semantics. Integrity verification is enabled by default.
 - Rust crate paths, audits, and source-location candidates
 - Java/Maven, Python, Node.js, and Android metadata
 - Package archives and package-manager/manifest records
+- APK embedded native libraries, Maven/SDK records, DEX-discovered libraries,
+  and parent APK dependency edges
 - Filename releases under restrictive product-version rules
 - Android source paths, source manifests, build IDs, APEX, and NOTICE data
+- Cryptographic asset and AI runtime inventory (`CBOM` / `AIBOM`)
 - Exact-file and symbol/import candidates from reference databases
+
+</details>
+
+<details>
+<summary><strong>SBOM, validation, and vulnerability analysis</strong></summary>
+
+- CycloneDX 1.5 and 1.6 generation with root metadata, hashes, properties,
+  APK dependency edges, unique `bom-ref` values, and optional VEX
+- SPDX 3.0.1 JSON-LD generation with package/file evidence, hashes, vendor
+  evidence, relationships, and APK dependency edges
+- Partition-aware batch merging for multi-image firmware bundles
+- `tools/validate_sbom.py` against vendored official CycloneDX 1.5/1.6,
+  SPDX 2.3, and SPDX 3.0.1 JSON Schemas, including ATV/ASRock metadata checks
+- OSV lookup with normalized names, full Maven PURLs, query-validated caching,
+  component-identity deduplication, evidence aggregation, and two-tier
+  `high-confidence` / `distribution-candidate` reporting
 
 </details>
 
@@ -308,6 +383,28 @@ observations matched an independently prepared calibration map:
 **15 correct, 0 errors, 0 adjacent-only matches**. The calibration set informed
 the rules and is not an untouched held-out set.
 
+### Latest local validation snapshot (2026-12-18)
+
+On the local 27-image FireTV `SLMAIN14` batch:
+
+- **Batch output**: 3,433 merged component records, 251 APKs, 186 kernel
+  modules, and 5,427 indexed files.
+- **Format validation**: 84 official-schema format checks across per-image
+  CycloneDX 1.5/1.6, merged CycloneDX, per-image/merged SPDX 3.0.1, and an
+  Android 17 SPDX 2.3 input; 0 invalid. All 55 CycloneDX documents passed the
+  additional ATV/ASRock metadata checks. Validation records remain with the
+  generated scan outputs and are not stored in Git.
+  This is JSON Schema/structural validation, not full SPDX 3 SHACL semantic
+  reasoning.
+- **APK graph**: 3,611 APK-to-embedded-component dependency edges were preserved
+  in both merged CycloneDX and SPDX outputs, with unique CycloneDX `bom-ref`
+  values and no dangling references.
+- **OSV matching**: 486 scannable BOM records were consolidated into 432 unique
+  component identities (54 duplicate records merged into occurrence/evidence
+  fields) and 429 unique queries. The scan produced 1,472 component-vulnerability
+  matches across 686 unique advisory IDs: 15 `high-confidence` matches and
+  1,457 `distribution-candidate` matches requiring backport/patch verification.
+
 See:
 
 - [v0.36 provenance release notes](docs/version-0.36-aosp-source-fallback-2026-11-20.md)
@@ -325,6 +422,15 @@ See:
   inlined, or shared across multiple releases.
 - Vendor backports may make an upstream version alone insufficient for
   vulnerability status.
+- `high-confidence` marks a direct structured-ecosystem package match; it is
+  not proof of exploitability. `distribution-candidate` marks matches derived
+  from distribution advisories for generic components and requires patch and
+  backport verification.
+- APK `dependsOn` edges record components observed inside an APK archive; they
+  do not prove that the application loads every library at runtime.
+- Schema validation checks structure against vendored JSON Schemas and key
+  SPDX relationship/creation-info references; it does not replace full SPDX 3
+  SHACL semantic validation.
 - BLintDB reference versions and NSRL distribution versions do not overwrite
   target component versions.
 - VEX and vulnerability results are candidates until reachability, patch state,
@@ -335,6 +441,7 @@ See:
 | Command | Purpose |
 |---|---|
 | `analyze` | Full unpacking, component analysis, SBOM, and report generation |
+| `batch` | Scan a directory or tar of images sequentially and merge partition-qualified SBOMs |
 | `detect` | Architecture, hashes, and likely RTOS detection |
 | `unpack` | Extract detected top-level sections |
 | `vuln-scan` | OSV matching from firmware or an existing SBOM |
@@ -374,8 +481,16 @@ SPDX 2.3, and SPDX 3.0.1 schemas; CycloneDX validation also enforces the
 ATV-SBOM root metadata fields and ASRock properties:
 
 ```bash
-python tools/validate_sbom.py reports/*.json
+python tools/validate_sbom.py \
+  reports/firmware_sbom.json \
+  reports/firmware_cyclonedx_1.6.json \
+  reports/firmware_spdx_3.0.1.json
 ```
+
+Pass only SBOM files to the validator; raw `*_analysis.json` files are operator
+artifacts and use a different structure. Schema sources, licenses, and SHA-256
+digests are documented in
+[`tests/schemas/README.md`](tests/schemas/README.md).
 
 Optional integrations:
 

@@ -65,6 +65,9 @@ fused into the production SBOM.
   matching, query-validated caching, global component-identity deduplication,
   and separate high-confidence versus distribution/heuristic tiers in JSON,
   HTML, VEX, and CLI output.
+- README and animated terminal demo describe the current end-to-end capability
+  set: single-image analysis, partition-aware batch merges, APK dependency
+  graphs, official-schema validation, and tiered OSV reporting.
 
 ## Current Gaps
 

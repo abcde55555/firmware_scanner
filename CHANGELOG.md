@@ -41,6 +41,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   distribution/heuristic candidates. CycloneDX 1.5/1.6 VEX outputs pass the
   vendored official schemas.
 
+### Documentation
+- Refresh the README capability table, CLI reference, batch/APK dependency
+  description, schema-validation boundary, and tiered OSV matching details
+- Add `docs/assets/firmware-scanner-demo.gif`, an animated terminal walkthrough
+  generated from a real local run using only generic filenames and relative
+  `reports/demo/` output paths
+
 ## [0.39.0] - 2026-12-18
 
 ### Added

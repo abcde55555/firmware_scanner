@@ -58,3 +58,8 @@ allows.
   records -> 432 unique identities / 429 queries; 1,472 matches across 686
   unique advisories, separated into 15 high-confidence and 1,457
   distribution/heuristic candidates. VEX 1.5/1.6 outputs pass official schemas.
+- README refresh and demo: documented batch merging, APK dependency edges,
+  vendored-schema validation boundaries, query-validated OSV caching,
+  component-identity deduplication, and tiered vulnerability output; added an
+  animated GIF recorded from a real ESP-IDF analysis using only generic
+  relative paths (`firmware.bin` and `reports/demo/`).
