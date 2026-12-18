@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   distribution/heuristic match tiers in JSON, HTML, VEX, and CLI summaries
 - Omit empty or malformed firmware hashes from CycloneDX metadata so VEX
   generated from hashless BOM inputs remains schema-valid
+- Use the current package version in standalone HTML reports instead of the
+  legacy hard-coded `v0.2.0` label
 
 ### Validation
 - Add vendored official CycloneDX 1.5/1.6, SPDX 2.3, and SPDX 3.0.1 schemas
@@ -47,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add `docs/assets/firmware-scanner-demo.gif`, an animated terminal walkthrough
   generated from a real local run using only generic filenames and relative
   `reports/demo/` output paths
+- Add a public GitHub Pages live HTML report demo and README first-screen
+  positioning plus a fair comparison with Syft/Grype, Trivy, and EMBA
 
 ## [0.39.0] - 2026-12-18
 

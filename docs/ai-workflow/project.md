@@ -68,6 +68,9 @@ fused into the production SBOM.
 - README and animated terminal demo describe the current end-to-end capability
   set: single-image analysis, partition-aware batch merges, APK dependency
   graphs, official-schema validation, and tiered OSV reporting.
+- A public GitHub Pages demo page links to a real standalone HTML report from
+  the ESP-IDF sample; README first-screen positioning and comparison notes
+  frame how the tool complements Syft/Grype, Trivy, and EMBA.
 
 ## Current Gaps
 

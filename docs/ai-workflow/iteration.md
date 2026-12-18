@@ -63,3 +63,7 @@ allows.
   component-identity deduplication, and tiered vulnerability output; added an
   animated GIF recorded from a real ESP-IDF analysis using only generic
   relative paths (`firmware.bin` and `reports/demo/`).
+- Public discoverability pass: added a live GitHub Pages HTML report demo for
+  the ESP-IDF sample, refreshed the README hero and tool comparison against
+  Syft/Grype, Trivy, and EMBA, and fixed the HTML report version label to use
+  the current package version.
