@@ -14,10 +14,25 @@ from firmware_scanner.cli.app import _deduplicate_components
 from firmware_scanner.extraction.archive_metadata import extract_archive_metadata
 from firmware_scanner.extraction.binary_inventory import BinaryInventory
 from firmware_scanner.extraction.models import Component, VersionConfidence
+from firmware_scanner.sbom.version_semantics import is_development_version
 
 
 def _state_values(component: Component, name: str) -> list[str]:
     return [str(prop.get("value", "")) for prop in component.properties if prop.get("name") == name]
+
+
+@pytest.mark.parametrize(
+    "version,expected",
+    [
+        ("8.5.0-DEV", True),
+        ("21400-GITv2.10.0-282-g5c804e556", True),
+        ("2.11-devel", True),
+        ("0.1.6226.0-com.amazon.device.telemetry.emitter", False),
+        ("1.2.3", False),
+    ],
+)
+def test_development_version_detection_requires_identifier_boundaries(version, expected):
+    assert is_development_version(version) is expected
 
 
 def test_dedup_keeps_one_canonical_state_and_records_observed_states():

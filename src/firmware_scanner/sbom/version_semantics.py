@@ -10,7 +10,10 @@ from ..extraction.models import Component
 RESOLUTION_STATE_PROPERTY = "firmware:version:resolution-state"
 OBSERVED_RESOLUTION_STATES_PROPERTY = "firmware:version:resolution-state:observed"
 DEVELOPMENT_VERSION_RE = re.compile(
-    r"dev|git|snapshot|alpha|beta|rc\d|-(?:\d+-)?g[0-9a-f]{7,40}(?:$|-dirty)",
+    r"(?<![A-Za-z])(?:dev\d*|devel|development|snapshot|alpha|beta)(?![A-Za-z])"
+    r"|(?<![A-Za-z])git(?:v?\d|(?![A-Za-z]))"
+    r"|(?<![A-Za-z])rc\d+(?![A-Za-z0-9])"
+    r"|-(?:\d+-)?g[0-9a-f]{7,40}(?:$|-dirty)",
     re.IGNORECASE,
 )
 
