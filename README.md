@@ -165,9 +165,19 @@ firmware-scanner vuln-scan firmware.img -f vex -o firmware.vex.cdx.json
 firmware-scanner vuln-scan firmware.cdx.json -f all -o vulnerability-reports/
 ```
 
-Vulnerability lookup uses OSV and a local 24-hour cache. Exact upstream
-queries are issued only for compatible, non-conflicting versions. Source
-revision, parent-package, and platform-build estimates remain non-exact.
+Vulnerability lookup uses OSV and a local 24-hour cache. Package names are
+normalized for OSV, Maven components are queried by full PURL, and identical
+scannable component records are consolidated while retaining occurrence,
+partition, and evidence-location provenance. Source revision, parent-package,
+and platform-build estimates remain non-exact; `unclassified` versions are
+eligible only for non-development components with a structured package URL.
+
+Results are reported in two tiers. `high-confidence` findings are direct
+structured-ecosystem matches (for example Maven CVE/GHSA records).
+`distribution-candidate` findings are matches derived from Linux distribution
+advisories for generic components and require backport/patch verification.
+JSON, HTML, VEX, and CLI summaries report deduplicated component matches,
+unique advisories, and both tiers separately.
 
 ## How It Works
 

@@ -17,6 +17,7 @@ def generate_cyclonedx_vex(
     from ..sbom.cyclonedx import CycloneDXGenerator
 
     cdx_vulns: dict[tuple[str, str], dict[str, Any]] = {}
+    tiers_by_key: dict[tuple[str, str], set[str]] = {}
     severity_rank = {
         Severity.UNKNOWN: 0,
         Severity.LOW: 1,
@@ -29,6 +30,8 @@ def generate_cyclonedx_vex(
         bom_ref = cr.purl or f"pkg:generic/{cr.component_name}@{cr.component_version}"
         for v in cr.vulnerabilities:
             source_name = "NVD" if v.id.startswith("CVE") else "OSV"
+            if v.match_tier is not None:
+                tiers_by_key.setdefault((v.id, source_name), set()).add(v.match_tier.value)
             vuln_entry: dict[str, Any] = {
                 "id": v.id,
                 "source": {"name": source_name},
@@ -118,9 +121,19 @@ def generate_cyclonedx_vex(
                         existing[field] = vuln_entry[field]
 
     cdx_vuln_list = []
-    for entry in cdx_vulns.values():
+    for key, entry in cdx_vulns.items():
         entry.pop("_rank", None)
         entry.pop("_score", None)
+        tiers = tiers_by_key.get(key)
+        if tiers:
+            tier_value = next(iter(tiers)) if len(tiers) == 1 else "mixed"
+            properties = entry.setdefault("properties", [])
+            properties.append(
+                {
+                    "name": "firmware:vulnerability:match-tier",
+                    "value": tier_value,
+                }
+            )
         cdx_vuln_list.append(entry)
 
     gen = CycloneDXGenerator()

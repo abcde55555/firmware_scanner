@@ -2,22 +2,55 @@
 
 import json
 import re
-import urllib.request
 import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from packaging.version import parse as parse_version, InvalidVersion
+
+from packaging.version import InvalidVersion
+from packaging.version import parse as parse_version
 
 from .cache import (
-    get_cache_dir,
     cache_key,
+    get_cache_age_hours,
+    get_cache_dir,
     read_cached,
     read_cached_stale,
-    write_cache,
     update_cache_meta,
-    get_cache_age_hours,
+    write_cache,
 )
-from .models import Vulnerability, VulnReference, Severity
+from .models import FindingTier, Severity, Vulnerability, VulnReference
+
+_HIGH_CONFIDENCE_ECOSYSTEMS = frozenset(
+    {
+        "maven",
+        "npm",
+        "pypi",
+        "crates.io",
+        "go",
+        "nuget",
+        "rubygems",
+        "packagist",
+        "hex",
+        "pub",
+        "haskell",
+        "cran",
+    }
+)
+_HIGH_CONFIDENCE_PURL_TYPES = frozenset(
+    {
+        "maven",
+        "npm",
+        "pypi",
+        "cargo",
+        "golang",
+        "nuget",
+        "gem",
+        "composer",
+        "hex",
+        "pub",
+    }
+)
 
 
 def clean_version(v_str: str) -> str:
@@ -140,10 +173,7 @@ def is_version_affected(comp_ver_str: str, vuln: dict) -> bool:
 
     # If ranges or versions were specified and none matched, it's not affected
     has_criteria = any(aff.get("versions") or aff.get("ranges") for aff in affected_entries)
-    if has_criteria:
-        return False
-
-    return True
+    return not has_criteria
 
 
 class OSVClient:
@@ -188,6 +218,25 @@ class OSVClient:
         update_cache_meta(self._cache_dir)
         return results
 
+    @staticmethod
+    def _cache_entry_matches(cached: dict, query: dict) -> bool:
+        stored = cached.get("query")
+        if not isinstance(stored, dict):
+            return False
+        requested_purl = str(query.get("purl") or "")
+        stored_purl = str(stored.get("purl") or "")
+        if requested_purl or stored_purl:
+            return (
+                requested_purl == stored_purl
+                and str(query.get("version") or "") == str(stored.get("version") or "")
+            )
+        return (
+            str(query.get("name") or "") == str(stored.get("name") or "")
+            and str(query.get("version") or "") == str(stored.get("version") or "")
+            and str(query.get("ecosystem") or "").casefold()
+            == str(stored.get("ecosystem") or "").casefold()
+        )
+
     def query_single(self, purl: str = "", name: str = "", version: str = "", ecosystem: str = "") -> list[dict]:
         """Query a single component. Returns raw vuln dicts."""
         key = cache_key(
@@ -196,8 +245,14 @@ class OSVClient:
             version=version,
             ecosystem=ecosystem,
         )
+        expected_query = {
+            "purl": purl,
+            "name": name,
+            "version": version,
+            "ecosystem": ecosystem,
+        }
         cached = read_cached(self._cache_dir, key)
-        if cached is not None:
+        if cached is not None and self._cache_entry_matches(cached, expected_query):
             return cached.get("vulns", [])
 
         payload = self._build_query(purl, name, version, ecosystem)
@@ -205,11 +260,11 @@ class OSVClient:
             raw_vulns = self._post_query(payload)
         except (urllib.error.URLError, OSError):
             stale = read_cached_stale(self._cache_dir, key)
-            if stale:
+            if stale and self._cache_entry_matches(stale, expected_query):
                 return stale.get("vulns", [])
             raise
 
-        write_cache(self._cache_dir, key, raw_vulns, query={"purl": purl, "name": name, "version": version, "ecosystem": ecosystem})
+        write_cache(self._cache_dir, key, raw_vulns, query=expected_query)
         return raw_vulns
 
     def query_with_cache(self, queries: list[dict]) -> list[list[dict]]:
@@ -233,7 +288,7 @@ class OSVClient:
                 ecosystem=ecosystem,
             )
             cached = read_cached(self._cache_dir, key)
-            if cached is not None:
+            if cached is not None and self._cache_entry_matches(cached, q):
                 results[idx] = cached.get("vulns", [])
             else:
                 uncached_indices.append(idx)
@@ -264,7 +319,7 @@ class OSVClient:
                         ecosystem=q.get("ecosystem", ""),
                     )
                     stale = read_cached_stale(self._cache_dir, key)
-                    if stale:
+                    if stale and self._cache_entry_matches(stale, q):
                         results[idx] = stale.get("vulns", [])
                     else:
                         results[idx] = []
@@ -279,6 +334,7 @@ class OSVClient:
         comp_name: str = "",
         ecosystem: str = "",
         target_name: str = "",
+        component_purl: str = "",
     ) -> list[Vulnerability]:
         """Convert raw OSV JSON vulnerability objects to our model with semver verification and CVE deduplication."""
         # OSV name queries without an ecosystem can return advisories for
@@ -290,6 +346,7 @@ class OSVClient:
             comp_version=comp_version,
             ecosystem=ecosystem,
             target_name=target_name,
+            component_purl=component_purl,
         )
 
         # 1. Filter out vulnerabilities that do not affect comp_version
@@ -312,6 +369,7 @@ class OSVClient:
             best_score = -1.0
             best_vector = ""
             best_severity = Severity.UNKNOWN
+            best_tier = FindingTier.DISTRIBUTION_CANDIDATE
             best_summary = ""
             best_details = ""
             best_fixed = ""
@@ -323,6 +381,15 @@ class OSVClient:
             mod_date = ""
 
             for v in group:
+                if (
+                    self._match_tier_for_raw(
+                        v,
+                        component_purl=component_purl,
+                        component_ecosystem=ecosystem,
+                    )
+                    == FindingTier.HIGH_CONFIDENCE
+                ):
+                    best_tier = FindingTier.HIGH_CONFIDENCE
                 vid = v.get("id", "")
                 if vid != cid:
                     all_aliases.add(vid)
@@ -379,7 +446,7 @@ class OSVClient:
                 id=cid,
                 summary=best_summary,
                 details=best_details,
-                aliases=sorted(list(all_aliases)),
+                aliases=sorted(all_aliases),
                 severity=best_severity,
                 cvss_score=best_score if best_score >= 0 else None,
                 cvss_vector=best_vector,
@@ -388,9 +455,35 @@ class OSVClient:
                 references=all_refs,
                 published=pub_date,
                 modified=mod_date,
+                match_tier=best_tier,
             ))
 
         return parsed
+
+    @staticmethod
+    def _match_tier_for_raw(
+        vulnerability: dict,
+        *,
+        component_purl: str,
+        component_ecosystem: str,
+    ) -> FindingTier:
+        purl = component_purl.strip().casefold()
+        purl_type = purl[4:].split("/", 1)[0] if purl.startswith("pkg:") else ""
+        component_is_structured = (
+            purl_type in _HIGH_CONFIDENCE_PURL_TYPES
+            or component_ecosystem.strip().casefold() in _HIGH_CONFIDENCE_ECOSYSTEMS
+        )
+        if not component_is_structured:
+            return FindingTier.DISTRIBUTION_CANDIDATE
+        ecosystems = {
+            str((affected.get("package") or {}).get("ecosystem") or "").strip().casefold()
+            for affected in vulnerability.get("affected", [])
+            if isinstance(affected, dict)
+        }
+        ecosystems.discard("")
+        if ecosystems and ecosystems <= _HIGH_CONFIDENCE_ECOSYSTEMS:
+            return FindingTier.HIGH_CONFIDENCE
+        return FindingTier.DISTRIBUTION_CANDIDATE
 
     @staticmethod
     def _target_package_names(component_name: str, target_name: str) -> set[str]:
@@ -409,8 +502,7 @@ class OSVClient:
         for value in tuple(result):
             base = value
             for suffix in (".so", ".a", ".dylib", ".dll"):
-                if base.endswith(suffix):
-                    base = base[: -len(suffix)]
+                base = base.removesuffix(suffix)
             while base and (base[-1].isdigit() or base.endswith(".")):
                 base = base.rstrip("0123456789.")
             if base:
@@ -424,14 +516,51 @@ class OSVClient:
     @staticmethod
     def _package_name_matches(package_name: str, targets: set[str]) -> bool:
         normalized = package_name.strip().casefold()
-        if normalized in targets:
-            return True
-        return any(
-            target
-            and normalized.startswith(target)
-            and normalized[len(target):len(target) + 1].isdigit()
-            for target in targets
-        )
+        candidates = {normalized}
+        if ":" in normalized:
+            candidates.add(normalized.rsplit(":", 1)[1])
+        for candidate in candidates:
+            if candidate in targets:
+                return True
+            if any(
+                target
+                and candidate.startswith(target)
+                and candidate[len(target):len(target) + 1].isdigit()
+                for target in targets
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def _purl_identity(purl: str) -> tuple[str, str] | None:
+        raw = purl.strip()
+        if not raw.startswith("pkg:"):
+            return None
+        raw = raw.split("#", 1)[0].split("?", 1)[0]
+        if "@" in raw:
+            raw = raw.rsplit("@", 1)[0]
+        parts = raw.split("/", 1)
+        if len(parts) != 2:
+            return None
+        return parts[0][4:].casefold(), parts[1].casefold()
+
+    def _package_matches(
+        self,
+        package_name: str,
+        package_purl: str,
+        targets: set[str],
+        component_purl: str,
+    ) -> bool:
+        component_identity = self._purl_identity(component_purl)
+        package_identity = self._purl_identity(package_purl)
+        if (
+            component_identity
+            and package_identity
+            and component_identity[0] == package_identity[0]
+            and component_identity[0] != "generic"
+        ):
+            return component_identity == package_identity
+        return self._package_name_matches(package_name, targets)
 
     def _filter_to_target_package(
         self,
@@ -441,6 +570,7 @@ class OSVClient:
         comp_version: str,
         ecosystem: str,
         target_name: str,
+        component_purl: str = "",
     ) -> list[dict]:
         if not comp_name:
             return raw_vulns
@@ -453,7 +583,13 @@ class OSVClient:
                 package = affected.get("package", {}) if isinstance(affected, dict) else {}
                 package_name = str(package.get("name", ""))
                 package_ecosystem = str(package.get("ecosystem", ""))
-                if not self._package_name_matches(package_name, targets):
+                package_purl = str(package.get("purl", ""))
+                if not self._package_matches(
+                    package_name,
+                    package_purl,
+                    targets,
+                    component_purl,
+                ):
                     continue
                 if (
                     ecosystem_key
@@ -577,7 +713,7 @@ class OSVClient:
                     global_idx = i + local_idx
                     if r:  # Has candidate vulnerabilities
                         candidate_indices.append(global_idx)
-        except Exception:
+        except (urllib.error.URLError, OSError, ValueError):
             # Fallback: if querybatch fails, treat all as candidates
             candidate_indices = list(range(len(queries)))
 
@@ -595,7 +731,7 @@ class OSVClient:
             try:
                 vulns = self._post_query(payload)
                 return idx, vulns
-            except Exception:
+            except (urllib.error.URLError, OSError, ValueError):
                 return idx, []
 
         max_workers = min(15, max(4, len(candidate_indices)))
@@ -674,7 +810,7 @@ class OSVClient:
                 else:
                     base_score = min(impact + exploitability, 10.0)
                 return round(math.ceil(base_score * 10) / 10, 1)
-            except Exception:
+            except (ValueError, KeyError, TypeError):
                 pass
 
         return None

@@ -1,7 +1,14 @@
 """Standalone HTML vulnerability report generator."""
 
 import html as html_mod
-from .models import VulnScanResult, ComponentVulnResult, Severity, Vulnerability
+
+from .models import (
+    ComponentVulnResult,
+    FindingTier,
+    Severity,
+    Vulnerability,
+    VulnScanResult,
+)
 
 
 def generate_vuln_html(result: VulnScanResult) -> str:
@@ -11,6 +18,7 @@ def generate_vuln_html(result: VulnScanResult) -> str:
     clean = [r for r in result.results if not r.vulnerabilities and not r.query_error]
 
     affected.sort(key=lambda r: _max_severity_score(r), reverse=True)
+    total_occurrences = result.total_component_occurrences or result.total_components_scanned
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -51,6 +59,8 @@ tr:hover {{ background: #f7fafc; }}
 .badge-medium {{ background: #fefcbf; color: #744210; }}
 .badge-low {{ background: #bee3f8; color: #2a4365; }}
 .badge-unknown {{ background: #e2e8f0; color: #4a5568; }}
+.badge-tier-high {{ background: #c6f6d5; color: #22543d; }}
+.badge-tier-distribution {{ background: #feebc8; color: #7b341e; }}
 .vuln-details {{ margin: 0.5rem 0 0.5rem 1rem; padding: 0.75rem; background: #f7fafc; border-left: 3px solid #e2e8f0; border-radius: 4px; }}
 .vuln-details.severity-critical {{ border-left-color: #c53030; }}
 .vuln-details.severity-high {{ border-left-color: #dd6b20; }}
@@ -92,10 +102,12 @@ details summary:hover {{ color: #3182ce; }}
             <div class="stat stat-high"><div class="number">{result.high_count}</div><div class="label">High</div></div>
             <div class="stat stat-medium"><div class="number">{result.medium_count}</div><div class="label">Medium</div></div>
             <div class="stat stat-low"><div class="number">{result.low_count}</div><div class="label">Low</div></div>
+            <div class="stat" style="background:#f0fff4;"><div class="number" style="color:#22543d;">{result.high_confidence_finding_count}</div><div class="label" style="color:#22543d;font-weight:700;">High-confidence</div></div>
+            <div class="stat" style="background:#fffaf0;"><div class="number" style="color:#c05621;">{result.distribution_candidate_finding_count}</div><div class="label" style="color:#7b341e;font-weight:700;">Distribution candidates</div></div>
             <div class="stat" style="background:#fff5f5;border-left:3px solid #e53e3e;"><div class="number" style="color:#c53030;">{result.cisa_kev_count}</div><div class="label" style="color:#742a2a;font-weight:700;">CISA KEV</div></div>
             <div class="stat" style="background:#faf5ff;border-left:3px solid #805ad5;"><div class="number" style="color:#553c9e;">{result.high_epss_count}</div><div class="label" style="color:#44337a;font-weight:700;">High EPSS (&ge;20%)</div></div>
         </div>
-        <p style="font-size:0.9rem; color:#718096;">Scanned {result.total_components_scanned} components, {len(affected)} with known vulnerabilities.</p>
+        <p style="font-size:0.9rem; color:#718096;">Scanned {result.total_components_scanned} unique component versions ({total_occurrences} BOM records), {len(affected)} with known vulnerability candidates. {result.unique_vulnerability_count} unique advisories.</p>
     </div>
 
     <div class="card">
@@ -164,9 +176,16 @@ def _render_vuln_details(vulns: list[Vulnerability]) -> str:
 
         cnvd_str = f'<span>CNVD: {html_mod.escape(v.cnvd_id)}</span>' if v.cnvd_id else ''
         cnnvd_str = f'<span>CNNVD: {html_mod.escape(v.cnnvd_id)}</span>' if v.cnnvd_id else ''
+        tier_html = ""
+        if v.match_tier == FindingTier.HIGH_CONFIDENCE:
+            tier_html = '<span class="badge badge-tier-high">High-confidence</span>'
+        elif v.match_tier == FindingTier.DISTRIBUTION_CANDIDATE:
+            tier_html = (
+                '<span class="badge badge-tier-distribution">Distribution candidate</span>'
+            )
 
         parts.append(f"""<div class="vuln-details {sev_class}">
-    <div class="vuln-id">{html_mod.escape(v.id)}{score_html} <span class="badge badge-{v.severity.value}">{v.severity.value.upper()}</span>{threat_badge_str}</div>
+    <div class="vuln-id">{html_mod.escape(v.id)}{score_html} <span class="badge badge-{v.severity.value}">{v.severity.value.upper()}</span>{threat_badge_str} {tier_html}</div>
     <div class="vuln-summary">{html_mod.escape(v.summary or v.details[:200] if v.details else "No description available")}</div>
     <div class="vuln-meta">
         {f'<span>Affected: {html_mod.escape(v.affected_versions)}</span>' if v.affected_versions else ''}

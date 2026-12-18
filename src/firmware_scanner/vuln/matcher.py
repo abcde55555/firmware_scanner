@@ -5,7 +5,8 @@ from collections.abc import Callable
 
 from ..extraction.component_identity import confirmed_upstream_identity
 from ..extraction.models import Component
-from .models import ComponentVulnResult, Severity, VulnScanResult
+from ..sbom.version_semantics import is_development_version
+from .models import ComponentVulnResult, FindingTier, Severity, VulnScanResult
 from .osv_client import OSVClient
 from .threat_intel import get_cisa_kev_info, get_cnvd_cnnvd_ids, get_epss_score, is_cisa_kev
 
@@ -46,6 +47,7 @@ _NAME_ALIASES: dict[str, str] = {
     "libicu": "icu",
     "icu4c": "icu",
     "libharfbuzz": "harfbuzz",
+    "libharfbuzz_ng": "harfbuzz",
     "harfbuzz": "harfbuzz",
     "libwebp": "libwebp",
     "libtiff": "libtiff",
@@ -117,19 +119,34 @@ _NAME_ALIASES: dict[str, str] = {
 def _normalize_name(name: str) -> str:
     """Normalize component name to upstream project name for OSV lookup."""
     lower = name.lower().strip()
-    # Strip common suffixes
-    for suffix in (".so", ".a", ".dylib", ".dll"):
-        lower = lower.removesuffix(suffix)
-    # Strip version suffixes like libcrypto.so.1.1
-    while lower and lower[-1].isdigit() or lower.endswith("."):
-        lower = lower.rstrip("0123456789.")
+    # Strip shared-library suffixes including optional SONAME versions
+    # such as libfoo.so.1.2, plus static library suffix.
+    if lower.endswith(".a"):
+        lower = lower[:-2]
+    else:
+        for suffix in (".so", ".dylib", ".dll"):
+            marker = suffix + "."
+            if marker in lower:
+                lower = lower.split(marker, 1)[0]
+                break
+            if lower.endswith(suffix):
+                lower = lower[: -len(suffix)]
+                break
     # Direct alias lookup
     if lower in _NAME_ALIASES:
         return _NAME_ALIASES[lower]
     # Try without 'lib' prefix
     if lower.startswith("lib") and lower[3:] in _NAME_ALIASES:
         return _NAME_ALIASES[lower[3:]]
-    return name
+    # Preserve legacy numeric-suffix aliases such as libpng16 -> libpng.
+    stripped = lower.rstrip("0123456789.")
+    if stripped and stripped != lower:
+        if stripped in _NAME_ALIASES:
+            return _NAME_ALIASES[stripped]
+        if stripped.startswith("lib") and stripped[3:] in _NAME_ALIASES:
+            return _NAME_ALIASES[stripped[3:]]
+        return stripped
+    return lower
 
 
 # Versions that aren't real version numbers
@@ -168,7 +185,16 @@ def _is_scannable(component: Component) -> bool:
         "",
     )
     if resolution_state and resolution_state != "exact":
-        return False
+        structured_purl = bool(
+            component.purl
+            and not component.purl.startswith(("pkg:generic/", "pkg:apk/"))
+        )
+        if not (
+            resolution_state == "unclassified"
+            and structured_purl
+            and not is_development_version(component.resolved_version)
+        ):
+            return False
     estimated_kind = next(
         (
             str(prop.get("value", ""))
@@ -238,6 +264,26 @@ def _is_real_version(ver: str) -> bool:
         return False
 
 
+def _component_property_values(component: Component, name: str) -> list[str]:
+    values = []
+    for prop in component.properties:
+        if prop.get("name") != name:
+            continue
+        value = str(prop.get("value") or "").strip()
+        if value and value not in values:
+            values.append(value)
+    return values
+
+
+def _component_identity_key(component: Component) -> tuple[str, str, str, str]:
+    return (
+        component.name.strip().casefold(),
+        component.resolved_version.strip(),
+        component.purl.strip().casefold(),
+        component.cpe.strip().casefold(),
+    )
+
+
 class VulnMatcher:
     def __init__(
         self,
@@ -249,19 +295,28 @@ class VulnMatcher:
 
     def scan(self, components: list[Component]) -> VulnScanResult:
         scannable = [c for c in components if _is_scannable(c)]
-        result = VulnScanResult(total_components_scanned=len(scannable))
+        grouped: dict[tuple[str, str, str, str], list[Component]] = {}
+        for component in scannable:
+            grouped.setdefault(_component_identity_key(component), []).append(component)
+        unique_components = [items[0] for items in grouped.values()]
+        result = VulnScanResult(
+            total_component_occurrences=len(scannable),
+            total_components_scanned=len(unique_components),
+            duplicate_component_records=len(scannable) - len(unique_components),
+        )
 
         if not scannable:
             return result
 
-        # Deduplicate by normalized name + version to avoid redundant queries
+        # Deduplicate query payloads by full PURL or normalized package identity.
         seen: dict[str, int] = {}
         unique_queries: list[dict] = []
-        query_map: list[int] = []  # maps scannable index -> unique_queries index
+        query_map: list[int] = []  # maps unique component index -> unique_queries index
 
-        for comp in scannable:
+        for comp in unique_components:
             q = self._build_query(comp)
-            dedup_key = f"{q.get('name', q.get('purl', ''))}@{q.get('version', '')}"
+            query_identity = q.get("purl") or f"{q.get('ecosystem', '')}:{q.get('name', '')}"
+            dedup_key = f"{query_identity.casefold()}@{q.get('version', '')}"
             if dedup_key in seen:
                 query_map.append(seen[dedup_key])
             else:
@@ -270,7 +325,7 @@ class VulnMatcher:
                 unique_queries.append(q)
 
         if self._progress:
-            self._progress(0, len(scannable), "Checking cache freshness...")
+            self._progress(0, len(unique_components), "Checking cache freshness...")
 
         is_fresh, age = self._client.check_cache_freshness()
         if age is not None and not is_fresh:
@@ -289,9 +344,11 @@ class VulnMatcher:
             result.errors.append(f"OSV API unreachable: {e}. Using cached data where available.")
             unique_results = [[] for _ in unique_queries]
 
-        for idx, comp in enumerate(scannable):
+        unique_vulnerability_ids: set[str] = set()
+        component_groups = list(grouped.values())
+        for idx, comp in enumerate(unique_components):
             if self._progress:
-                self._progress(idx + 1, len(scannable), comp.name)
+                self._progress(idx + 1, len(unique_components), comp.name)
 
             raw_vulns = unique_results[query_map[idx]]
             vulns = self._client.parse_vulns(
@@ -300,17 +357,47 @@ class VulnMatcher:
                 comp_name=comp.name,
                 ecosystem=self._infer_ecosystem(comp),
                 target_name=_normalize_name(confirmed_upstream_identity(comp)),
+                component_purl=comp.purl,
+            )
+            occurrences = component_groups[idx]
+            evidence_locations = sorted(
+                {
+                    location
+                    for occurrence in occurrences
+                    for location in _component_property_values(
+                        occurrence,
+                        "firmware:evidence:location",
+                    )
+                }
+            )
+            partitions = sorted(
+                {
+                    partition
+                    for occurrence in occurrences
+                    for partition in _component_property_values(
+                        occurrence,
+                        "firmware:partition",
+                    )
+                }
             )
             comp_result = ComponentVulnResult(
                 component_name=comp.name,
                 component_version=comp.resolved_version,
                 purl=comp.purl,
                 cpe=comp.cpe,
+                component_occurrences=len(occurrences),
+                evidence_locations=evidence_locations,
+                partitions=partitions,
                 vulnerabilities=vulns,
             )
             result.results.append(comp_result)
             result.total_vulnerabilities += len(vulns)
             for v in vulns:
+                unique_vulnerability_ids.add(v.id)
+                if v.match_tier == FindingTier.HIGH_CONFIDENCE:
+                    result.high_confidence_finding_count += 1
+                elif v.match_tier == FindingTier.DISTRIBUTION_CANDIDATE:
+                    result.distribution_candidate_finding_count += 1
                 # Threat intelligence enrichment (CISA KEV, EPSS, CNVD/CNNVD)
                 cve_id = (
                     v.id
@@ -346,6 +433,7 @@ class VulnMatcher:
                 else:
                     result.unknown_count += 1
 
+        result.unique_vulnerability_count = len(unique_vulnerability_ids)
         return result
 
     def _build_query(self, component: Component) -> dict:

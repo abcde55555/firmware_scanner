@@ -19,6 +19,14 @@ from .relationships import (
 from .version_semantics import component_package_url, component_release_version
 
 
+def _valid_hex_hash(value: str, allowed_lengths: set[int]) -> bool:
+    text = str(value or "").strip()
+    return (
+        len(text) in allowed_lengths
+        and all(character in "0123456789abcdefABCDEF" for character in text)
+    )
+
+
 def _compact_stats(stats: dict[str, Any]) -> dict[str, Any]:
     """Keep bounded counters in BOM metadata and drop detailed evidence rows."""
     compact: dict[str, Any] = {}
@@ -242,6 +250,21 @@ class CycloneDXGenerator:
             or (arch_info.split()[0] if arch_info else "x86_64")
         )
 
+        root_hashes: list[dict[str, str]] = []
+        if _valid_hex_hash(sha256, {32, 40, 64, 96, 128}):
+            root_hashes.append({"alg": "SHA-256", "content": sha256})
+        if _valid_hex_hash(md5, {32}):
+            root_hashes.append({"alg": "MD5", "content": md5})
+
+        root_component: dict[str, Any] = {
+            "bom-ref": f"firmware-{target_product}-{build_id}",
+            "type": "firmware",
+            "name": target_product,
+            "version": build_id,
+        }
+        if root_hashes:
+            root_component["hashes"] = root_hashes
+
         metadata: dict[str, Any] = {
             "timestamp": now_iso,
             "lifecycles": [
@@ -259,17 +282,8 @@ class CycloneDXGenerator:
                     }
                 ]
             },
-            "component": {
-                "bom-ref": f"firmware-{target_product}-{build_id}",
-                "type": "firmware",
-                "name": target_product,
-                "version": build_id,
-                "hashes": [{"alg": "SHA-256", "content": sha256}],
-            },
+            "component": root_component,
         }
-
-        if md5:
-            metadata["component"]["hashes"].append({"alg": "MD5", "content": md5})
 
         props = [
             # Mandatory ASRock ATV-SBOM platform properties

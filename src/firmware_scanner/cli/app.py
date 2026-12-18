@@ -538,10 +538,23 @@ def vuln_scan(
     vuln_result.firmware_path = firmware_path
     vuln_result.firmware_sha256 = firmware_sha256
 
+    if vuln_result.duplicate_component_records:
+        console.print(
+            f"    Consolidated {vuln_result.duplicate_component_records} duplicate component "
+            f"records ({vuln_result.total_components_scanned} unique component identities)"
+        )
     console.print(
-        f"    [bold]Found {vuln_result.total_vulnerabilities} vulnerabilities[/bold] "
-        f"({vuln_result.critical_count} critical, {vuln_result.high_count} high, "
-        f"{vuln_result.medium_count} medium, {vuln_result.low_count} low)"
+        f"    [bold]Found {vuln_result.total_vulnerabilities} component-vulnerability matches"
+        f"[/bold] across {vuln_result.unique_vulnerability_count} unique advisories"
+    )
+    console.print(
+        f"    High-confidence: {vuln_result.high_confidence_finding_count} | "
+        f"Distribution/heuristic candidates: {vuln_result.distribution_candidate_finding_count}"
+    )
+    console.print(
+        f"    Severity: {vuln_result.critical_count} critical, {vuln_result.high_count} high, "
+        f"{vuln_result.medium_count} medium, {vuln_result.low_count} low, "
+        f"{vuln_result.unknown_count} unknown"
     )
 
     # Export results

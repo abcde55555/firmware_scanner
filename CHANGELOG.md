@@ -21,11 +21,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   DEX-discovered components in CycloneDX and SPDX 3.0.1
 - Preserve APK-to-embedded-component dependency edges across partition-qualified
   CycloneDX and SPDX merged bundles
+- Normalize OSV package names by case and shared-library suffix, query Maven
+  components by full PURL, and accept non-development structured packages whose
+  resolution state is still `unclassified`
+- Reject cached OSV results created for a different query spelling, deduplicate
+  identical scannable component records while aggregating evidence and
+  partitions, and expose unique advisory counts plus high-confidence and
+  distribution/heuristic match tiers in JSON, HTML, VEX, and CLI summaries
+- Omit empty or malformed firmware hashes from CycloneDX metadata so VEX
+  generated from hashless BOM inputs remains schema-valid
 
 ### Validation
 - Add vendored official CycloneDX 1.5/1.6, SPDX 2.3, and SPDX 3.0.1 schemas
 - Add regression tests that validate both single-image and merged documents
 - Add `tools/validate_sbom.py` and validate the full FireTV output set
+- FireTV OSV re-scan after quality fixes: 486 scannable records consolidated to
+  432 unique component identities and 429 queries; 1,472 component-vulnerability
+  matches across 686 unique advisories, split into 15 high-confidence and 1,457
+  distribution/heuristic candidates. CycloneDX 1.5/1.6 VEX outputs pass the
+  vendored official schemas.
 
 ## [0.39.0] - 2026-12-18
 

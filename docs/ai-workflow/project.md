@@ -61,6 +61,10 @@ fused into the production SBOM.
   `dependsOn` edges to embedded native libraries, Maven/SDK metadata and
   DEX-discovered components in both CycloneDX and SPDX 3.0.1; partition-aware
   merges preserve those edges.
+- Vulnerability scanning now uses normalized OSV names, full Maven PURL
+  matching, query-validated caching, global component-identity deduplication,
+  and separate high-confidence versus distribution/heuristic tiers in JSON,
+  HTML, VEX, and CLI output.
 
 ## Current Gaps
 
@@ -72,5 +76,8 @@ fused into the production SBOM.
   SPDX, and console output.
 - Grype executable is present, but no valid local vulnerability DB is
   installed; the provider reports this condition rather than zero findings.
+- Generic ELF vulnerability matches are reported as distribution/heuristic
+  candidates; embedded backports and distribution patch revisions still require
+  environment-specific verification.
 - Release assets are produced by the repository's GitHub Actions release
   workflow after the `v0.39.0` tag is pushed.

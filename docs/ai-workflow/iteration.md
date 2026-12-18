@@ -50,3 +50,11 @@ allows.
   own `dependsOn` edges to embedded native, Maven/SDK and DEX-discovered
   components; duplicate CycloneDX `bom-ref` values are deterministically
   disambiguated and all 3,611 APK-to-embedded edges survive batch merging.
+- OSV matching quality follow-up: mixed-case and shared-library names are
+  normalized before querying, Maven records are matched against complete PURL
+  coordinates, structured non-development `unclassified` packages are scanned,
+  cache entries must match the stored query, and duplicate component records
+  are consolidated with evidence aggregation. FireTV re-scan: 486 scannable
+  records -> 432 unique identities / 429 queries; 1,472 matches across 686
+  unique advisories, separated into 15 high-confidence and 1,457
+  distribution/heuristic candidates. VEX 1.5/1.6 outputs pass official schemas.
