@@ -9,11 +9,7 @@ from .binary_reference import openssl_compatibility_only
 from .elf_deep_extractor import ELFDeepExtractor
 from .emba_rules import scan_binary_with_rules
 from .models import Component, ExtractionMethod, VersionConfidence
-
-_DEVELOPMENT = re.compile(
-    r'dev|git|snapshot|alpha|beta|rc\d|-(?:\d+-)?g[0-9a-f]{7,40}(?:$|-dirty)',
-    re.IGNORECASE,
-)
+from ..sbom.version_semantics import is_development_version
 _SOURCE_PATH = re.compile(
     rb"(?:external|packages|system|bionic|frameworks|hardware|vendor)/"
     rb"[A-Za-z0-9_.@+/-]{1,220}\.(?:rs|c|cc|cpp|cxx|h|hpp|S)"
@@ -94,6 +90,7 @@ class BinaryInventory:
         properties = [
             {'name': 'firmware:evidence:location', 'value': location},
             {'name': 'firmware:binary:sha256', 'value': digest},
+            {'name': 'firmware:binary:sha1', 'value': hashlib.sha1(data).hexdigest()},
         ]
         for evidence in self._source_path_prefix_evidence(data):
             properties.append({
@@ -464,20 +461,29 @@ class BinaryInventory:
         version = next(iter(observed)) if len(observed) == 1 else ''
         if len(observed) > 1:
             properties.append({'name': 'firmware:version:conflict', 'value': ', '.join(sorted(observed))})
+        version_kind = ''
         if version:
-            kind = ('vendor-build' if explicit_kinds == {'vendor-build'} else
-                    'runtime' if explicit_kinds == {'runtime'} else
-                    'interface' if explicit_kinds == {'interface'} else
-                    'development' if _DEVELOPMENT.search(version) else 'observed-release')
-            properties.append({'name': 'firmware:version:kind', 'value': kind})
+            version_kind = ('vendor-build' if explicit_kinds == {'vendor-build'} else
+                            'runtime' if explicit_kinds == {'runtime'} else
+                            'interface' if explicit_kinds == {'interface'} else
+                            'development' if is_development_version(version) else 'observed-release')
+            properties.append({'name': 'firmware:version:kind', 'value': version_kind})
         if not versions:
             versions = [VersionConfidence(version='', confidence=.5, method=ExtractionMethod.BINARY_SIGNATURE,
                                           evidence=f'ELF file at {location}; release version unknown')]
+        non_release = version_kind in {
+            'runtime',
+            'interface',
+            'vendor-build',
+            'android-version-code',
+        } or is_development_version(version)
         state = (
             "conflict-unresolved"
             if any(prop.get("name") == "firmware:version:conflict" for prop in properties)
             else "equivalence-class"
             if len(observed) > 1
+            else "estimated"
+            if version and non_release
             else "exact"
             if version and any(
                 item.version == version

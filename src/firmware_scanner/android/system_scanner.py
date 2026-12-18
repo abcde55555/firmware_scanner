@@ -935,6 +935,10 @@ class AndroidSystemScanner:
 
     def _analyze_apk_data(self, apk_data: bytes, apk_path: str) -> list[Component]:
         """Analyze APK data (ZIP format) to extract manifest info and embedded libraries."""
+        archive_hashes = (
+            hashlib.sha256(apk_data).hexdigest(),
+            hashlib.sha1(apk_data).hexdigest(),
+        )
         if apk_data[:2] == b"PK":
             try:
                 with zipfile.ZipFile(io.BytesIO(apk_data)) as archive:
@@ -942,11 +946,22 @@ class AndroidSystemScanner:
             except (OSError, ValueError, RuntimeError, zipfile.BadZipFile):
                 pass
         manifest_info = self._extract_manifest_from_raw(apk_data)
-        return self._components_from_apk_manifest(manifest_info, apk_path, [])
+        return self._components_from_apk_manifest(
+            manifest_info,
+            apk_path,
+            [],
+            archive_hashes=archive_hashes,
+        )
 
     def _analyze_apk_archive(self, archive, apk_path, raw_data=None):
         """Analyse selected archive entries, keeping APK size independent of RAM."""
         manifest_info = None
+        archive_hashes = None
+        if raw_data is not None:
+            archive_hashes = (
+                hashlib.sha256(raw_data).hexdigest(),
+                hashlib.sha1(raw_data).hexdigest(),
+            )
         license_evidence = extract_package_license_evidence(archive, apk_path)
         try:
             entry = archive.getinfo("AndroidManifest.xml")
@@ -971,6 +986,7 @@ class AndroidSystemScanner:
             apk_path,
             embedded_libs,
             license_evidence=license_evidence,
+            archive_hashes=archive_hashes,
         )
 
     def _extract_embedded_dex_components(self, archive, origin):
@@ -1076,7 +1092,27 @@ class AndroidSystemScanner:
         embedded_libs,
         *,
         license_evidence: ArchiveLicenseEvidence | None = None,
+        archive_hashes: tuple[str, str] | None = None,
     ):
+        properties = [
+            {
+                "name": "firmware:evidence:location",
+                "value": apk_path,
+            }
+        ]
+        if archive_hashes is not None:
+            properties.extend(
+                [
+                    {
+                        "name": "firmware:binary:sha256",
+                        "value": archive_hashes[0],
+                    },
+                    {
+                        "name": "firmware:binary:sha1",
+                        "value": archive_hashes[1],
+                    },
+                ]
+            )
         if not manifest_info or not manifest_info.package_name:
             name = Path(apk_path).stem
             apk_comp = Component(
@@ -1092,6 +1128,7 @@ class AndroidSystemScanner:
                         evidence=f"APK found at {apk_path}",
                     )
                 ],
+                properties=properties,
             )
             self._apply_package_license_evidence(apk_comp, license_evidence)
             return [apk_comp] + embedded_libs
@@ -1130,12 +1167,7 @@ class AndroidSystemScanner:
             if version
             else f"pkg:apk/{manifest_info.package_name}",
             description="; ".join(desc_parts),
-            properties=[
-                {
-                    "name": "firmware:evidence:location",
-                    "value": apk_path,
-                }
-            ],
+            properties=properties,
         )
         self._apply_package_license_evidence(apk_comp, license_evidence)
 

@@ -1948,6 +1948,11 @@ def _deduplicate_components(components: list) -> list:
 
         reduced.update(targets)
 
+    from ..sbom.version_semantics import normalize_component_resolution_state
+
+    for comp in reduced.values():
+        normalize_component_resolution_state(comp)
+
     # Filter out low-confidence components with no vendor and short names (likely false positives)
     filtered = {}
     for key, comp in reduced.items():

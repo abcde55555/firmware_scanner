@@ -185,7 +185,11 @@ def test_cli_dedup_preserves_distinct_versions_and_merges_locations():
     result = _deduplicate_components(comps)
     assert {c.resolved_version for c in result} == {"1.6.44", "1.2.46"}
     latest = next(c for c in result if c.resolved_version == "1.6.44")
-    assert {p["value"] for p in latest.properties} == {
+    assert {
+        p["value"]
+        for p in latest.properties
+        if p["name"] == "firmware:evidence:location"
+    } == {
         "/system/lib64/libpng.so",
         "/vendor/lib64/libpng.so",
     }

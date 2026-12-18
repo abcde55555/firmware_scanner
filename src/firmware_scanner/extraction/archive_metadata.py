@@ -6,6 +6,10 @@ import zlib
 import xml.etree.ElementTree as ET
 
 from ..android.notice_licenses import detect_license_text
+from ..sbom.version_semantics import (
+    RESOLUTION_STATE_PROPERTY,
+    is_development_version,
+)
 from .models import Component, ExtractionMethod, VersionConfidence
 
 _MAX_ENTRIES = 200_000
@@ -121,6 +125,7 @@ def _component(
     metadata_kind: str,
 ) -> Component:
     evidence = f"{location}!/{entry_name} ({metadata_kind})"
+    development = is_development_version(version)
     return Component(
         name=name,
         component_type="library",
@@ -131,6 +136,14 @@ def _component(
             {"name": "firmware:metadata_kind", "value": metadata_kind},
             {"name": "firmware:evidence:location", "value": f"{location}!/{entry_name}"},
             {"name": "firmware:evidence:container", "value": location},
+            {
+                "name": RESOLUTION_STATE_PROPERTY,
+                "value": "estimated" if development else "exact",
+            },
+            {
+                "name": "firmware:version:kind",
+                "value": "development" if development else "declared-package-release",
+            },
         ],
         versions=[
             VersionConfidence(
@@ -281,6 +294,17 @@ def extract_archive_metadata(
             component.versions = [item for candidate in candidates for item in candidate.versions]
             component.properties.append(
                 {"name": "firmware:version:conflict", "value": ", ".join(sorted(versions))}
+            )
+            component.properties = [
+                prop
+                for prop in component.properties
+                if prop.get("name") != RESOLUTION_STATE_PROPERTY
+            ]
+            component.properties.append(
+                {
+                    "name": RESOLUTION_STATE_PROPERTY,
+                    "value": "conflict-unresolved",
+                }
             )
             warn(f"Conflicting dependency versions for {component.name}")
         result.append(component)
