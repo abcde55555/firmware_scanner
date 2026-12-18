@@ -42,12 +42,16 @@ def _partition_labels(names: list[str]) -> list[str]:
 def _safe_member_parts(name: str) -> tuple[str, ...]:
     if not name or "\0" in name or "\\" in name:
         raise UnsafeArchiveError(f"Unsafe tar member name: {name!r}")
+    if name in {".", "./"}:
+        return ()
     path = Path(name)
     if path.is_absolute() or name.startswith("/"):
         raise UnsafeArchiveError(f"Absolute tar member path rejected: {name!r}")
     parts = tuple(part for part in name.split("/") if part not in {"", "."})
-    if not parts or any(part == ".." for part in parts):
+    if any(part == ".." for part in parts):
         raise UnsafeArchiveError(f"Path traversal tar member rejected: {name!r}")
+    if not parts:
+        raise UnsafeArchiveError(f"Empty tar member path rejected: {name!r}")
     if re.match(r"^[A-Za-z]:", parts[0]):
         raise UnsafeArchiveError(f"Drive-qualified tar member rejected: {name!r}")
     return parts
@@ -79,12 +83,16 @@ def iter_safe_batch_images(
         members = archive.getmembers()
         valid_members: list[tarfile.TarInfo] = []
         for member in members:
-            _safe_member_parts(member.name)
+            parts = _safe_member_parts(member.name)
             if member.issym() or member.islnk():
                 raise UnsafeArchiveError(f"Link tar member rejected: {member.name!r}")
             if not (member.isfile() or member.isdir()):
                 raise UnsafeArchiveError(f"Special tar member rejected: {member.name!r}")
+            if member.isdir():
+                continue
             if member.isfile():
+                if not parts:
+                    raise UnsafeArchiveError(f"File member has an empty path: {member.name!r}")
                 if member.size > max_member_size:
                     raise UnsafeArchiveError(f"Tar image exceeds size limit: {member.name!r}")
                 valid_members.append(member)

@@ -373,6 +373,9 @@ def _make_tar(path: Path, members: list[tuple[str, bytes, str]]) -> None:
                 info.type = tarfile.LNKTYPE
                 info.linkname = "images/system.img"
                 archive.addfile(info)
+            elif kind == "dir":
+                info.type = tarfile.DIRTYPE
+                archive.addfile(info)
 
 
 def test_batch_tar_scans_images_and_ignores_manifest(tmp_path):
@@ -380,6 +383,8 @@ def test_batch_tar_scans_images_and_ignores_manifest(tmp_path):
     _make_tar(
         archive,
         [
+            (".", b"", "dir"),
+            ("images", b"", "dir"),
             ("images/system.img", b"system", "file"),
             ("images/vendor.img", b"vendor", "file"),
             ("sha256sums.txt", b"checksums", "file"),
