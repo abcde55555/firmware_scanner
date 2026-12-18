@@ -10,6 +10,12 @@ from firmware_scanner import __version__
 
 from ..extraction.models import Component
 from .license_compliance import audit_firmware_licenses, normalize_license
+from .relationships import (
+    apk_archive_path,
+    component_evidence_locations,
+    is_apk_archive_location,
+    is_embedded_apk_member_location,
+)
 from .version_semantics import component_package_url, component_release_version
 
 
@@ -83,17 +89,20 @@ class CycloneDXGenerator:
             "value": str(len(audit_report.compliance_issues)),
         })
 
+        cdx_components = self._components_to_cdx(components, spec_version)
         bom: dict[str, Any] = {
             "bomFormat": "CycloneDX",
             "specVersion": spec_version,
             "serialNumber": f"urn:uuid:{uuid.uuid4()}",
             "version": 1,
             "metadata": meta,
-            "components": [
-                self._component_to_cdx(c, spec_version=spec_version) for c in components
-            ],
+            "components": cdx_components,
         }
-        dependencies = self._build_declared_dependencies(components, spec_version)
+        dependencies = self._build_declared_dependencies(
+            components,
+            spec_version,
+            cdx_components=cdx_components,
+        )
         if dependencies:
             bom["dependencies"] = dependencies
 
@@ -106,22 +115,32 @@ class CycloneDXGenerator:
         self,
         components: list[Component],
         spec_version: str,
+        *,
+        cdx_components: list[dict[str, Any]] | None = None,
     ) -> list[dict]:
-        """Emit only unambiguous DT_NEEDED edges backed by a known SONAME."""
+        """Emit unambiguous ELF edges plus observed APK-to-embedded-component edges."""
+        if cdx_components is None or len(cdx_components) != len(components):
+            cdx_components = self._components_to_cdx(components, spec_version)
+        refs = [str(component.get("bom-ref") or "") for component in cdx_components]
         refs_by_soname: dict[str, set[str]] = {}
-        for component in components:
+        refs_by_apk_path: dict[str, set[str]] = {}
+        for component, ref in zip(components, refs, strict=True):
             sonames = {
                 str(prop.get("value"))
                 for prop in component.properties
                 if prop.get("name") == "firmware:elf:soname" and prop.get("value")
             }
-            if not sonames:
-                continue
-            ref = self._component_to_cdx(component, spec_version=spec_version)["bom-ref"]
             for soname in sonames:
                 refs_by_soname.setdefault(soname, set()).add(ref)
+            for location in component_evidence_locations(component):
+                if not is_apk_archive_location(location):
+                    continue
+                apk_path = apk_archive_path(location)
+                if apk_path:
+                    refs_by_apk_path.setdefault(apk_path.casefold(), set()).add(ref)
+
         dependency_targets: dict[str, set[str]] = {}
-        for component in components:
+        for component, ref in zip(components, refs, strict=True):
             needed = {
                 str(prop.get("value"))
                 for prop in component.properties
@@ -133,13 +152,42 @@ class CycloneDXGenerator:
                 if len(refs_by_soname.get(soname, ())) == 1
             })
             if targets:
-                ref = self._component_to_cdx(component, spec_version=spec_version)["bom-ref"]
                 dependency_targets.setdefault(ref, set()).update(targets)
+            for location in component_evidence_locations(component):
+                if not is_embedded_apk_member_location(location):
+                    continue
+                apk_path = apk_archive_path(location)
+                if not apk_path:
+                    continue
+                for parent_ref in refs_by_apk_path.get(apk_path.casefold(), ()):
+                    if parent_ref != ref:
+                        dependency_targets.setdefault(parent_ref, set()).add(ref)
         return [
             {"ref": ref, "dependsOn": sorted(targets)}
             for ref, targets in sorted(dependency_targets.items())
             if targets
         ]
+
+    def _components_to_cdx(
+        self,
+        components: list[Component],
+        spec_version: str,
+    ) -> list[dict[str, Any]]:
+        """Serialize components with deterministic unique ``bom-ref`` values."""
+        used_refs: set[str] = set()
+        cdx_components: list[dict[str, Any]] = []
+        for component in components:
+            cdx_component = self._component_to_cdx(component, spec_version=spec_version)
+            base_ref = str(cdx_component["bom-ref"])
+            ref = base_ref
+            occurrence = 1
+            while ref in used_refs:
+                occurrence += 1
+                ref = f"{base_ref}#{occurrence}"
+            used_refs.add(ref)
+            cdx_component["bom-ref"] = ref
+            cdx_components.append(cdx_component)
+        return cdx_components
 
     def _build_metadata(
         self,
@@ -327,15 +375,13 @@ class CycloneDXGenerator:
 
         # For Maven components, separate group and name per CycloneDX specification
         if comp.purl and comp.purl.startswith("pkg:maven/"):
-            try:
-                purl_body = comp.purl.split("pkg:maven/", 1)[1].split("?", 1)[0]
-                path_part = purl_body.split("@", 1)[0] if "@" in purl_body else purl_body
-                if "/" in path_part:
-                    grp, art = path_part.rsplit("/", 1)
+            purl_body = comp.purl.split("pkg:maven/", 1)[1].split("?", 1)[0]
+            path_part = purl_body.partition("@")[0]
+            if "/" in path_part:
+                grp, art = path_part.rsplit("/", 1)
+                if grp and art:
                     cdx_comp["group"] = grp
                     cdx_comp["name"] = art
-            except Exception:
-                pass
         elif ":" in comp.name and not comp.name.startswith(("cpe:", "pkg:", "framework/")):
             parts = comp.name.split(":", 1)
             if all(parts):
@@ -376,7 +422,7 @@ class CycloneDXGenerator:
         # Evidence from analysis
         evidence_props = []
         if comp.versions:
-            methods = sorted(set(v.method.value for v in comp.versions))
+            methods = sorted({v.method.value for v in comp.versions})
             max_confidence = max((v.confidence for v in comp.versions), default=0)
             evidence_props.append({"name": "analysis:confidence", "value": f"{max_confidence:.2f}"})
             evidence_props.append({"name": "analysis:methods", "value": ",".join(methods)})

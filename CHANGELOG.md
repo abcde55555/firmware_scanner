@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   string `suppliedBy` values are removed from package objects
 - Preserve vendor evidence in SPDX package comments and update the internal
   SPDX 3 parser for the corrected profile field names
+- Model each Android APK as an application component and emit dependency
+  edges from that APK to embedded native libraries, Maven/SDK metadata and
+  DEX-discovered components in CycloneDX and SPDX 3.0.1
+- Preserve APK-to-embedded-component dependency edges across partition-qualified
+  CycloneDX and SPDX merged bundles
 
 ### Validation
 - Add vendored official CycloneDX 1.5/1.6, SPDX 2.3, and SPDX 3.0.1 schemas

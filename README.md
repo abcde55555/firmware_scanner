@@ -109,6 +109,11 @@ firmware-scanner analyze firmware.img -f sbom -o firmware.cdx.json
 firmware-scanner analyze firmware.img -f spdx -o firmware.spdx.json
 ```
 
+Android APKs are emitted as `application` components. Embedded native
+libraries, Maven/SDK metadata and DEX-discovered libraries are emitted as
+separate components, with CycloneDX `dependsOn` edges and SPDX 3.0.1
+`dependsOn` relationships from the parent APK.
+
 ### Batch Android images
 
 ```bash

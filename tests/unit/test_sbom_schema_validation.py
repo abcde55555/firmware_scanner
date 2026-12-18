@@ -270,6 +270,55 @@ def test_merged_spdx3_validates_against_official_schema():
     assert json.loads(library["comment"])["vendor"] == "Demo Project"
 
 
+def test_apk_dependency_graphs_validate_against_official_schemas():
+    application = Component(
+        name="com.example.app",
+        component_type="application",
+        resolved_version="1.0",
+        purl="pkg:apk/com.example.app@1.0",
+        properties=[
+            {
+                "name": "firmware:evidence:location",
+                "value": "/priv-app/App/App.apk",
+            }
+        ],
+    )
+    native_library = Component(
+        name="libexample.so",
+        component_type="library",
+        resolved_version="1.0",
+        purl="pkg:generic/libexample.so@1.0",
+        properties=[
+            {
+                "name": "firmware:evidence:location",
+                "value": "/priv-app/App/App.apk!/lib/arm64-v8a/libexample.so",
+            }
+        ],
+    )
+    components = [application, native_library]
+
+    cdx = CycloneDXGenerator().generate(
+        components,
+        firmware_path="product.img",
+        firmware_hash_sha256="c" * 64,
+        spec_version="1.6",
+    )
+    _validate_with_schema(SCHEMAS / "cyclonedx" / "bom-1.6.schema.json", cdx)
+    assert cdx["dependencies"] == [
+        {
+            "ref": "pkg:apk/com.example.app@1.0",
+            "dependsOn": ["pkg:generic/libexample.so@1.0"],
+        }
+    ]
+
+    spdx = SPDX3Generator().generate(
+        components,
+        firmware_path="product.img",
+        firmware_hash_sha256="c" * 64,
+    )
+    _validate_with_schema(SCHEMAS / "spdx" / "spdx-3.0.1.schema.json", spdx)
+
+
 def test_spdx_2_3_schema_is_available_for_build_sbom_validation():
     document = {
         "spdxVersion": "SPDX-2.3",

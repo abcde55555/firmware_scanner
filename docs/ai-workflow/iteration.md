@@ -46,3 +46,7 @@ allows.
 - Post-`v0.39.0` fix branch `fix/sbom-validation`: merged CycloneDX metadata and
   SPDX 3.0.1 serialization now pass official schema validation; regression
   tests and `tools/validate_sbom.py` are available for future verification.
+- APK dependency follow-up on the same branch: APK application components now
+  own `dependsOn` edges to embedded native, Maven/SDK and DEX-discovered
+  components; duplicate CycloneDX `bom-ref` values are deterministically
+  disambiguated and all 3,611 APK-to-embedded edges survive batch merging.

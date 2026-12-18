@@ -22,6 +22,7 @@ from firmware_scanner.extraction.models import (
     Component,
     VersionConfidence,
 )
+from firmware_scanner.sbom.cyclonedx import CycloneDXGenerator
 from firmware_scanner.sbom.merge import (
     merge_cyclonedx_boms,
     merge_spdx3_documents,
@@ -307,6 +308,147 @@ def test_merge_spdx3_documents_preserves_partition_roots_files_and_relationships
         for item in graph
         if item.get("type") == "software_Package"
     )
+
+
+def test_merge_preserves_apk_dependency_edges_in_cyclonedx_and_spdx3():
+    app = Component(
+        name="com.example.app",
+        component_type="application",
+        resolved_version="1.0",
+        purl="pkg:apk/com.example.app@1.0",
+        properties=[
+            {
+                "name": "firmware:evidence:location",
+                "value": "/priv-app/App/App.apk",
+            }
+        ],
+    )
+    library = Component(
+        name="libfoo.so",
+        component_type="library",
+        resolved_version="1.0",
+        purl="pkg:generic/libfoo.so@1.0",
+        properties=[
+            {
+                "name": "firmware:evidence:location",
+                "value": "/priv-app/App/App.apk!/lib/arm64-v8a/libfoo.so",
+            }
+        ],
+    )
+
+    cdx_generator = CycloneDXGenerator()
+    system_cdx = cdx_generator.generate(
+        [app, library],
+        firmware_path="product.img",
+        firmware_hash_sha256="1" * 64,
+        spec_version="1.6",
+    )
+    vendor_cdx = cdx_generator.generate(
+        [],
+        firmware_path="vendor.img",
+        firmware_hash_sha256="2" * 64,
+        spec_version="1.6",
+    )
+    merged_cdx = merge_cyclonedx_boms(
+        [system_cdx, vendor_cdx],
+        partitions=["product", "vendor"],
+    )
+    assert merged_cdx["dependencies"] == [
+        {
+            "ref": "product::pkg:apk/com.example.app@1.0",
+            "dependsOn": ["product::pkg:generic/libfoo.so@1.0"],
+        }
+    ]
+
+    spdx_generator = SPDX3Generator()
+    system_spdx = spdx_generator.generate(
+        [app, library],
+        firmware_path="product.img",
+        firmware_hash_sha256="1" * 64,
+    )
+    vendor_spdx = spdx_generator.generate(
+        [],
+        firmware_path="vendor.img",
+        firmware_hash_sha256="2" * 64,
+    )
+    merged_spdx = merge_spdx3_documents(
+        [system_spdx, vendor_spdx],
+        partitions=["product", "vendor"],
+    )
+    graph = merged_spdx["@graph"]
+    package_ids = {
+        item["name"]: item["spdxId"] for item in graph if item.get("type") == "software_Package"
+    }
+    assert any(
+        item.get("type") == "Relationship"
+        and item.get("relationshipType") == "dependsOn"
+        and item.get("from") == package_ids["com.example.app"]
+        and item.get("to") == [package_ids["libfoo.so"]]
+        for item in graph
+    )
+
+
+def test_merge_cyclonedx_preserves_edges_for_disambiguated_duplicate_refs():
+    components = [
+        Component(
+            name="com.example.one",
+            component_type="application",
+            resolved_version="1.0",
+            purl="pkg:apk/com.example.one@1.0",
+            properties=[
+                {
+                    "name": "firmware:evidence:location",
+                    "value": "/priv-app/One/One.apk",
+                }
+            ],
+        ),
+        Component(
+            name="com.example.two",
+            component_type="application",
+            resolved_version="2.0",
+            purl="pkg:apk/com.example.two@2.0",
+            properties=[
+                {
+                    "name": "firmware:evidence:location",
+                    "value": "/priv-app/Two/Two.apk",
+                }
+            ],
+        ),
+        *[
+            Component(
+                name="libduplicate.so",
+                component_type="library",
+                resolved_version="1.0",
+                purl="pkg:generic/libduplicate.so@1.0",
+                properties=[
+                    {
+                        "name": "firmware:evidence:location",
+                        "value": f"/priv-app/{name}/{name}.apk!/lib/arm64-v8a/libduplicate.so",
+                    }
+                ],
+            )
+            for name in ("One", "Two")
+        ],
+    ]
+    product = CycloneDXGenerator().generate(
+        components,
+        firmware_path="product.img",
+        firmware_hash_sha256="1" * 64,
+        spec_version="1.6",
+    )
+
+    merged = merge_cyclonedx_boms([product], partitions=["product"])
+
+    assert merged["dependencies"] == [
+        {
+            "ref": "product::pkg:apk/com.example.one@1.0",
+            "dependsOn": ["product::pkg:generic/libduplicate.so@1.0"],
+        },
+        {
+            "ref": "product::pkg:apk/com.example.two@2.0",
+            "dependsOn": ["product::pkg:generic/libduplicate.so@1.0#2"],
+        },
+    ]
 
 
 def _fake_context(path: Path) -> AnalysisContext:

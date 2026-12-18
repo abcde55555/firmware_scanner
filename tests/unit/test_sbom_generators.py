@@ -222,7 +222,7 @@ def test_cyclonedx_omits_dependency_when_soname_has_multiple_providers():
     assert "dependencies" not in bom
 
 
-def test_cyclonedx_merges_duplicate_consumer_refs_into_one_dependency():
+def test_cyclonedx_preserves_dependencies_for_duplicate_consumer_refs():
     generator = CycloneDXGenerator()
     provider = Component(
         name="libz.so",
@@ -248,7 +248,185 @@ def test_cyclonedx_merges_duplicate_consumer_refs_into_one_dependency():
         {
             "ref": "pkg:generic/tool@1.0",
             "dependsOn": ["pkg:generic/libz.so@1.3.1"],
-        }
+        },
+        {
+            "ref": "pkg:generic/tool@1.0#2",
+            "dependsOn": ["pkg:generic/libz.so@1.3.1"],
+        },
+    ]
+
+
+def _apk_dependency_components() -> list[Component]:
+    apk_one = Component(
+        name="com.example.one",
+        component_type="application",
+        resolved_version="1.0",
+        purl="pkg:apk/com.example.one@1.0",
+        properties=[
+            {
+                "name": "firmware:evidence:location",
+                "value": "/priv-app/One/One.apk",
+            }
+        ],
+    )
+    apk_two = Component(
+        name="com.example.two",
+        component_type="application",
+        resolved_version="2.0",
+        purl="pkg:apk/com.example.two@2.0",
+        properties=[
+            {
+                "name": "firmware:evidence:location",
+                "value": "/priv-app/Two/Two.apk",
+            }
+        ],
+    )
+    native_lib = Component(
+        name="libfoo.so",
+        component_type="library",
+        resolved_version="1.2",
+        purl="pkg:generic/libfoo.so@1.2",
+        properties=[
+            {
+                "name": "firmware:evidence:location",
+                "value": "/priv-app/One/One.apk!/lib/arm64-v8a/libfoo.so",
+            }
+        ],
+    )
+    shared_sdk = Component(
+        name="com.example:sdk",
+        component_type="library",
+        resolved_version="2.0",
+        purl="pkg:maven/com.example/sdk@2.0",
+        properties=[
+            {
+                "name": "firmware:evidence:location",
+                "value": "/priv-app/One/One.apk!/META-INF/maven/com.example/sdk/pom.properties",
+            },
+            {
+                "name": "firmware:evidence:location",
+                "value": "/priv-app/Two/Two.apk!/META-INF/maven/com.example/sdk/pom.properties",
+            },
+        ],
+    )
+    unrelated = Component(
+        name="libexternal.so",
+        component_type="library",
+        resolved_version="3.0",
+        purl="pkg:generic/libexternal.so@3.0",
+        properties=[
+            {
+                "name": "firmware:evidence:location",
+                "value": "/vendor/lib64/libexternal.so",
+            }
+        ],
+    )
+    return [apk_one, apk_two, native_lib, shared_sdk, unrelated]
+
+
+def test_cyclonedx_expands_apk_embedded_dependencies():
+    bom = CycloneDXGenerator().generate(
+        _apk_dependency_components(),
+        firmware_path="product.img",
+        firmware_hash_sha256="a" * 64,
+        spec_version="1.6",
+    )
+
+    dependencies = {item["ref"]: set(item["dependsOn"]) for item in bom["dependencies"]}
+    assert dependencies == {
+        "pkg:apk/com.example.one@1.0": {
+            "pkg:generic/libfoo.so@1.2",
+            "pkg:maven/com.example/sdk@2.0",
+        },
+        "pkg:apk/com.example.two@2.0": {"pkg:maven/com.example/sdk@2.0"},
+    }
+
+
+def test_spdx3_expands_apk_embedded_dependencies():
+    document = SPDX3Generator().generate(
+        _apk_dependency_components(),
+        firmware_path="product.img",
+        firmware_hash_sha256="a" * 64,
+    )
+
+    graph = document["@graph"]
+    package_ids = {
+        item["name"]: item["spdxId"] for item in graph if item.get("type") == "software_Package"
+    }
+    dependencies = {
+        (item["from"], tuple(item["to"]))
+        for item in graph
+        if item.get("type") == "Relationship" and item.get("relationshipType") == "dependsOn"
+    }
+    assert (package_ids["com.example.one"], (package_ids["libfoo.so"],)) in dependencies
+    assert (package_ids["com.example.one"], (package_ids["com.example:sdk"],)) in dependencies
+    assert (package_ids["com.example.two"], (package_ids["com.example:sdk"],)) in dependencies
+    assert (package_ids["libexternal.so"], ()) not in dependencies
+
+
+def test_cyclonedx_disambiguates_duplicate_refs_and_preserves_apk_edges():
+    apk_one = Component(
+        name="com.example.one",
+        component_type="application",
+        resolved_version="1.0",
+        purl="pkg:apk/com.example.one@1.0",
+        properties=[
+            {
+                "name": "firmware:evidence:location",
+                "value": "/priv-app/One/One.apk",
+            }
+        ],
+    )
+    apk_two = Component(
+        name="com.example.two",
+        component_type="application",
+        resolved_version="2.0",
+        purl="pkg:apk/com.example.two@2.0",
+        properties=[
+            {
+                "name": "firmware:evidence:location",
+                "value": "/priv-app/Two/Two.apk",
+            }
+        ],
+    )
+    duplicate_libraries = [
+        Component(
+            name="libduplicate.so",
+            component_type="library",
+            resolved_version="1.0",
+            purl="pkg:generic/libduplicate.so@1.0",
+            properties=[
+                {
+                    "name": "firmware:evidence:location",
+                    "value": f"/priv-app/{name}/{name}.apk!/lib/arm64-v8a/libduplicate.so",
+                }
+            ],
+        )
+        for name in ("One", "Two")
+    ]
+
+    bom = CycloneDXGenerator().generate(
+        [apk_one, apk_two, *duplicate_libraries],
+        firmware_path="product.img",
+        firmware_hash_sha256="a" * 64,
+        spec_version="1.6",
+    )
+
+    refs = [component["bom-ref"] for component in bom["components"]]
+    assert len(refs) == len(set(refs))
+    assert {
+        "pkg:generic/libduplicate.so@1.0",
+        "pkg:generic/libduplicate.so@1.0#2",
+    } <= set(refs)
+    assert bom["dependencies"] == [
+        {
+            "ref": "pkg:apk/com.example.one@1.0",
+            "dependsOn": ["pkg:generic/libduplicate.so@1.0"],
+        },
+        {
+            "ref": "pkg:apk/com.example.two@2.0",
+            "dependsOn": ["pkg:generic/libduplicate.so@1.0#2"],
+        },
     ]
 
 

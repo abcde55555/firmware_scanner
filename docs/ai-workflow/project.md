@@ -57,6 +57,10 @@ fused into the production SBOM.
   and SPDX 3.0.1 schema violations. The fix branch adds official schema tests,
   vendored schemas, and `tools/validate_sbom.py`; the full FireTV output set
   was regenerated and validated.
+- Android APKs are modeled as parent `application` components with
+  `dependsOn` edges to embedded native libraries, Maven/SDK metadata and
+  DEX-discovered components in both CycloneDX and SPDX 3.0.1; partition-aware
+  merges preserve those edges.
 
 ## Current Gaps
 

@@ -13,6 +13,11 @@ from firmware_scanner import __version__
 
 from ..extraction.models import Component
 from .license_compliance import normalize_license
+from .relationships import (
+    apk_archive_path,
+    is_apk_archive_location,
+    is_embedded_apk_member_location,
+)
 from .version_semantics import component_package_url, component_release_version
 
 _LICENSE_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+-]*$")
@@ -144,6 +149,8 @@ class SPDX3Generator:
         # 6. Components, file evidence, and license expressions
         component_occurrences: dict[str, int] = {}
         license_elements: dict[str, dict[str, Any]] = {}
+        apk_package_ids: dict[str, set[str]] = {}
+        embedded_package_refs: list[tuple[str, str]] = []
         for comp in components:
             purl = component_package_url(comp)
             release_version = component_release_version(comp)
@@ -159,6 +166,15 @@ class SPDX3Generator:
             pkg_id = f"urn:spdx:pkg:{pkg_uuid}"
 
             evidence_locations = self._property_values(comp, "firmware:evidence:location")
+            for location in evidence_locations:
+                if is_apk_archive_location(location):
+                    apk_path = apk_archive_path(location)
+                    if apk_path:
+                        apk_package_ids.setdefault(apk_path.casefold(), set()).add(pkg_id)
+                if is_embedded_apk_member_location(location):
+                    apk_path = apk_archive_path(location)
+                    if apk_path:
+                        embedded_package_refs.append((apk_path.casefold(), pkg_id))
             sha256_values = self._property_values(comp, "firmware:binary:sha256")
             sha1_values = self._property_values(comp, "firmware:binary:sha1")
             ambiguous_hashes = len(sha256_values) > 1 or len(sha1_values) > 1
@@ -307,6 +323,25 @@ class SPDX3Generator:
                 )
 
         graph.extend(license_elements.values())
+
+        apk_dependency_pairs = sorted(
+            {
+                (parent_id, child_id)
+                for apk_path, child_id in embedded_package_refs
+                for parent_id in apk_package_ids.get(apk_path, ())
+                if parent_id != child_id
+            }
+        )
+        for parent_id, child_id in apk_dependency_pairs:
+            graph.append(
+                self._relationship(
+                    doc_uuid=doc_uuid,
+                    creation_info_id=creation_info_id,
+                    relationship_type="dependsOn",
+                    from_id=parent_id,
+                    to_ids=[child_id],
+                )
+            )
 
         return {
             "@context": self.CONTEXT_URL,
