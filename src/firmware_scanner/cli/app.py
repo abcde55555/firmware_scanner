@@ -151,6 +151,58 @@ def analyze(
 
 
 @app.command()
+def batch(
+    source: Path = typer.Argument(..., exists=True, help="Directory or tar of partition images"),
+    output: Path = typer.Option(..., "-o", "--output", help="Output directory for per-image and merged BOMs"),
+    deep: bool = typer.Option(True, "--deep/--no-deep", help="Enable deep per-section scanning"),
+    android_max_apks: int = typer.Option(500, "--android-max-apks", help="Max APKs to scan per image"),
+    android_max_libs: int = typer.Option(2000, "--android-max-libs", help="Max native libs to scan per image"),
+    android_max_total_files: int = typer.Option(
+        100000,
+        "--android-max-total-files",
+        help="Max classified Android candidate files to scan per image",
+    ),
+    android_max_kernel_modules: int = typer.Option(
+        5000,
+        "--android-max-kernel-modules",
+        help="Max kernel modules to scan per image",
+    ),
+    r2_path: Optional[str] = typer.Option(None, "--r2-path", help="Path to radare2"),
+    ghidra_path: Optional[str] = typer.Option(None, "--ghidra-path", help="Path to Ghidra"),
+    max_size: int = typer.Option(4096, "--max-size", help="Max image size in MB"),
+    no_log: bool = typer.Option(
+        False,
+        "--no-log",
+        help="Accepted for parity with analyze; batch writes batch-summary.json instead",
+    ),
+):
+    """Scan a directory or tar of images sequentially and merge the BOMs."""
+    from ..batch import run_batch
+
+    del no_log
+    config = AnalysisConfig(
+        radare2_path=r2_path or "r2",
+        ghidra_path=ghidra_path or "",
+        android_max_apks=android_max_apks,
+        android_max_libs=android_max_libs,
+        android_max_total_files=android_max_total_files,
+        android_max_kernel_modules=android_max_kernel_modules,
+        max_file_size=max_size * 1024 * 1024,
+    )
+    summary = run_batch(
+        source,
+        output,
+        config,
+        deep_scan=deep,
+        max_image_bytes=max_size * 1024 * 1024,
+    )
+    console.print(
+        f"[green]Processed {summary['image_count']} images; "
+        f"merged {summary['merged']['component_count']} components into {output}[/green]"
+    )
+
+
+@app.command()
 def unpack(
     firmware: Path = typer.Argument(..., help="Path to firmware file", exists=True),
     output_dir: Path = typer.Option("./unpacked", "-o", "--output-dir", help="Output directory"),
