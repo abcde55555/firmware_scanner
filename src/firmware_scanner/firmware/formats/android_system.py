@@ -33,6 +33,9 @@ PRIORITY_PATHS = [
     "/system/build.prop",
     "/vendor/build.prop",
     "/product/build.prop",
+    "/system_ext/build.prop",
+    "/odm/etc/build.prop",
+    "/system_ext/etc/build.prop",
     "/default.prop",
     "/build.prop",
     "/system/etc/build.prop",
@@ -56,7 +59,7 @@ class AndroidSystemImageFormat(DiskImageFormat):
 
         # Handle sparse wrapper
         raw_data = data
-        if len(data) >= 4 and struct.unpack_from('<I', data, 0)[0] == SPARSE_MAGIC:
+        if len(data) >= 4 and struct.unpack_from("<I", data, 0)[0] == SPARSE_MAGIC:
             parser = SparseImageParser()
             # Extract enough to check inner filesystem magic
             raw_data = parser.extract_region(data, 0, 0x500)
@@ -64,38 +67,40 @@ class AndroidSystemImageFormat(DiskImageFormat):
         # ext4 detection
         if cls._is_ext4(raw_data):
             # Higher confidence for Android-named files
-            if any(kw in name_lower for kw in ('system', 'vendor', 'product',
-                                                'system_ext', 'odm', 'oem')):
+            if any(
+                kw in name_lower
+                for kw in ("system", "vendor", "product", "system_ext", "odm", "oem")
+            ):
                 return 0.93
-            if name_lower.endswith('.img'):
+            if name_lower.endswith(".img"):
                 return 0.80
             return 0.70
 
         # EROFS detection
         if cls._is_erofs(raw_data):
-            if any(kw in name_lower for kw in ('system', 'vendor', 'product')):
+            if any(kw in name_lower for kw in ("system", "vendor", "product")):
                 return 0.93
-            if name_lower.endswith('.img'):
+            if name_lower.endswith(".img"):
                 return 0.80
             return 0.70
 
         # Sparse image that we can't identify the inner format of
-        if len(data) >= 4 and struct.unpack_from('<I', data, 0)[0] == SPARSE_MAGIC:
-            if name_lower.endswith('.img'):
+        if len(data) >= 4 and struct.unpack_from("<I", data, 0)[0] == SPARSE_MAGIC:
+            if name_lower.endswith(".img"):
                 return 0.60
             return 0.40
 
         # YAFFS2 raw dump detection
         if is_yaffs2_image(data):
-            if any(kw in name_lower for kw in ('android', 'system', 'vendor', 'product')):
+            if any(kw in name_lower for kw in ("android", "system", "vendor", "product")):
                 return 0.92
-            if name_lower.endswith('.img'):
+            if name_lower.endswith(".img"):
                 return 0.85
             return 0.75
 
         # Content-based Android detection: look for Android-specific markers in raw data
         # This handles images that are raw dumps without standard filesystem headers
-        if name_lower.endswith('.img') and cls._has_android_content_markers(data, name_lower):
+        if name_lower.endswith(".img") and cls._has_android_content_markers(data, name_lower):
             return 0.85
 
         return 0.0
@@ -104,9 +109,16 @@ class AndroidSystemImageFormat(DiskImageFormat):
     def _has_android_content_markers(cls, data: bytes, name_lower: str) -> bool:
         """Check if raw image data contains Android-specific content patterns."""
         # Filename strongly suggests Android
-        android_name = any(kw in name_lower for kw in (
-            'android', 'system', 'vendor', 'product', 'super',
-        ))
+        android_name = any(
+            kw in name_lower
+            for kw in (
+                "android",
+                "system",
+                "vendor",
+                "product",
+                "super",
+            )
+        )
 
         # Search for build.prop markers (sample first 50MB + last 50MB for speed)
         sample_size = 50 * 1024 * 1024
@@ -119,16 +131,18 @@ class AndroidSystemImageFormat(DiskImageFormat):
 
         has_build_prop = False
         for region in search_regions:
-            if (b'ro.build.version.release=' in region or
-                b'ro.build.fingerprint=' in region or
-                b'ro.build.display.id=' in region):
+            if (
+                b"ro.build.version.release=" in region
+                or b"ro.build.fingerprint=" in region
+                or b"ro.build.display.id=" in region
+            ):
                 has_build_prop = True
                 break
 
         # Android APK markers (AndroidManifest.xml inside ZIP)
         has_apk_markers = False
         for region in search_regions:
-            if b'AndroidManifest.xml' in region and b'classes.dex' in region:
+            if b"AndroidManifest.xml" in region and b"classes.dex" in region:
                 has_apk_markers = True
                 break
 
@@ -146,27 +160,27 @@ class AndroidSystemImageFormat(DiskImageFormat):
     def _is_ext4(cls, data: bytes) -> bool:
         if len(data) < EXT4_MAGIC_OFFSET + 2:
             return False
-        return struct.unpack_from('<H', data, EXT4_MAGIC_OFFSET)[0] == EXT4_MAGIC
+        return struct.unpack_from("<H", data, EXT4_MAGIC_OFFSET)[0] == EXT4_MAGIC
 
     @classmethod
     def _is_erofs(cls, data: bytes) -> bool:
         if len(data) < EROFS_MAGIC_OFFSET + 4:
             return False
-        return struct.unpack_from('<I', data, EROFS_MAGIC_OFFSET)[0] == EROFS_MAGIC
+        return struct.unpack_from("<I", data, EROFS_MAGIC_OFFSET)[0] == EROFS_MAGIC
 
     @classmethod
     def _is_super_img(cls, data: bytes) -> bool:
         """Check if this is a super.img with LP metadata."""
         # Direct LP geometry magic at primary offset
         if len(data) > 0x1000 + 4:
-            if struct.unpack_from('<I', data, 0x1000)[0] == LP_GEOMETRY_MAGIC:
+            if struct.unpack_from("<I", data, 0x1000)[0] == LP_GEOMETRY_MAGIC:
                 return True
 
         # Sparse image wrapping super
-        if len(data) >= 4 and struct.unpack_from('<I', data, 0)[0] == SPARSE_MAGIC:
+        if len(data) >= 4 and struct.unpack_from("<I", data, 0)[0] == SPARSE_MAGIC:
             parser = SparseImageParser()
             region = parser.extract_region(data, 0x1000, 64)
-            if len(region) >= 4 and struct.unpack_from('<I', region, 0)[0] == LP_GEOMETRY_MAGIC:
+            if len(region) >= 4 and struct.unpack_from("<I", region, 0)[0] == LP_GEOMETRY_MAGIC:
                 return True
 
         return False
@@ -175,7 +189,7 @@ class AndroidSystemImageFormat(DiskImageFormat):
         """Unpack Android system image into analyzable sections."""
         # Handle sparse images first
         raw_data = data
-        if len(data) >= 4 and struct.unpack_from('<I', data, 0)[0] == SPARSE_MAGIC:
+        if len(data) >= 4 and struct.unpack_from("<I", data, 0)[0] == SPARSE_MAGIC:
             sparse_parser = SparseImageParser()
             raw_size = sparse_parser.get_raw_size(data)
             if raw_size > 0 and raw_size < 2 * 1024 * 1024 * 1024:
@@ -213,13 +227,15 @@ class AndroidSystemImageFormat(DiskImageFormat):
             if not part_data or len(part_data) < 1024:
                 continue
 
-            sections.append(FirmwareSection(
-                name=f"{part_info.name}.img",
-                offset=part_info.offset,
-                size=part_info.size,
-                data=part_data,
-                section_type="partition",
-            ))
+            sections.append(
+                FirmwareSection(
+                    name=f"{part_info.name}.img",
+                    offset=part_info.offset,
+                    size=part_info.size,
+                    data=part_data,
+                    section_type="partition",
+                )
+            )
 
             # For each extracted partition, also extract key files
             fs_sections = self._extract_key_files_from_partition(part_data, part_info.name)
@@ -261,94 +277,39 @@ class AndroidSystemImageFormat(DiskImageFormat):
         return UnpackResult(sections=sections, metadata=metadata)
 
     def _extract_filesystem_sections(self, reader, partition_name: str) -> list[FirmwareSection]:
-        """Extract key files from a filesystem reader (ext4 or erofs)."""
+        """Extract only small bootstrap config files from a filesystem reader.
+
+        APKs, native libraries and executables are read directly by
+        AndroidSystemScanner. Copying them into FirmwareSection payloads
+        duplicates large image data in memory before the scanner sees it.
+        """
         sections: list[FirmwareSection] = []
-        files_found = 0
-        max_files = 500
-
-        # First, extract priority files (build.prop, etc.)
+        total_bytes = 0
+        max_total_bytes = 8 * 1024 * 1024
         for priority_path in PRIORITY_PATHS:
-            file_data = reader.read_file(priority_path)
-            if file_data:
-                sections.append(FirmwareSection(
-                    name=f"{partition_name}{priority_path}",
-                    offset=0,
-                    size=len(file_data),
-                    data=file_data,
-                    section_type="config",
-                ))
-                files_found += 1
-
-        # Scan key directories
-        scan_dirs = [
-            ("/system/app", "apk"),
-            ("/system/priv-app", "apk"),
-            ("/vendor/app", "apk"),
-            ("/product/app", "apk"),
-            ("/system/lib64", "lib"),
-            ("/system/lib", "lib"),
-            ("/vendor/lib64", "lib"),
-            ("/vendor/lib", "lib"),
-            ("/system/bin", "bin"),
-            ("/vendor/bin", "bin"),
-            ("/system/framework", "framework"),
-            ("/app", "apk"),
-            ("/priv-app", "apk"),
-            ("/lib64", "lib"),
-            ("/lib", "lib"),
-            ("/bin", "bin"),
-            ("/framework", "framework"),
-        ]
-
-        for dir_path, section_type in scan_dirs:
-            if files_found >= max_files:
+            if total_bytes >= max_total_bytes:
                 break
-
-            try:
-                entries = reader.list_directory(dir_path)
-            except Exception:
-                continue
-
-            for entry in entries:
-                if files_found >= max_files:
-                    break
-
-                full_path = f"{dir_path.rstrip('/')}/{entry.name}"
-
-                if entry.is_dir:
-                    # For app directories, look for APK inside
-                    if section_type == "apk":
-                        self._extract_apk_from_dir(
-                            reader, full_path, partition_name, sections
-                        )
-                        files_found += 1
-                elif entry.is_file:
-                    name_lower = entry.name.lower()
-                    # Only extract relevant files
-                    if (name_lower.endswith('.apk') or
-                        name_lower.endswith('.so') or
-                        name_lower.endswith('.jar') or
-                        section_type == "bin"):
-
-                        file_size = reader.file_size(full_path)
-                        # Limit: read up to 32MB for APKs (need manifest), 8MB for others
-                        max_read = 32 * 1024 * 1024 if name_lower.endswith('.apk') else 8 * 1024 * 1024
-                        if file_size > 0:
-                            file_data = reader.read_file(full_path, max_size=max_read)
-                            if file_data:
-                                sections.append(FirmwareSection(
-                                    name=f"{partition_name}{full_path}",
-                                    offset=0,
-                                    size=len(file_data),
-                                    data=file_data,
-                                    section_type=section_type,
-                                ))
-                                files_found += 1
+            file_data = reader.read_file(
+                priority_path,
+                max_size=min(256 * 1024, max_total_bytes - total_bytes),
+            )
+            if file_data:
+                sections.append(
+                    FirmwareSection(
+                        name=f"{partition_name}{priority_path}",
+                        offset=0,
+                        size=len(file_data),
+                        data=file_data,
+                        section_type="config",
+                    )
+                )
+                total_bytes += len(file_data)
 
         return sections
 
-    def _extract_apk_from_dir(self, reader, dir_path: str, partition_name: str,
-                               sections: list[FirmwareSection]):
+    def _extract_apk_from_dir(
+        self, reader, dir_path: str, partition_name: str, sections: list[FirmwareSection]
+    ):
         """Extract APK file from an app directory (e.g., /system/app/Settings/)."""
         try:
             entries = reader.list_directory(dir_path)
@@ -356,20 +317,24 @@ class AndroidSystemImageFormat(DiskImageFormat):
             return
 
         for entry in entries:
-            if entry.name.lower().endswith('.apk'):
+            if entry.name.lower().endswith(".apk"):
                 full_path = f"{dir_path.rstrip('/')}/{entry.name}"
                 file_data = reader.read_file(full_path, max_size=32 * 1024 * 1024)
                 if file_data:
-                    sections.append(FirmwareSection(
-                        name=f"{partition_name}{full_path}",
-                        offset=0,
-                        size=len(file_data),
-                        data=file_data,
-                        section_type="apk",
-                    ))
+                    sections.append(
+                        FirmwareSection(
+                            name=f"{partition_name}{full_path}",
+                            offset=0,
+                            size=len(file_data),
+                            data=file_data,
+                            section_type="apk",
+                        )
+                    )
                 break  # Usually only one APK per app dir
 
-    def _extract_key_files_from_partition(self, data: bytes, partition_name: str) -> list[FirmwareSection]:
+    def _extract_key_files_from_partition(
+        self, data: bytes, partition_name: str
+    ) -> list[FirmwareSection]:
         """Try to extract key files from a partition's raw data."""
         sections: list[FirmwareSection] = []
 
@@ -380,13 +345,15 @@ class AndroidSystemImageFormat(DiskImageFormat):
                 for priority_path in PRIORITY_PATHS:
                     file_data = reader.read_file(priority_path)
                     if file_data:
-                        sections.append(FirmwareSection(
-                            name=f"{partition_name}{priority_path}",
-                            offset=0,
-                            size=len(file_data),
-                            data=file_data,
-                            section_type="config",
-                        ))
+                        sections.append(
+                            FirmwareSection(
+                                name=f"{partition_name}{priority_path}",
+                                offset=0,
+                                size=len(file_data),
+                                data=file_data,
+                                section_type="config",
+                            )
+                        )
             return sections
 
         # Try EROFS
@@ -396,27 +363,35 @@ class AndroidSystemImageFormat(DiskImageFormat):
                 for priority_path in PRIORITY_PATHS:
                     file_data = reader.read_file(priority_path)
                     if file_data:
-                        sections.append(FirmwareSection(
-                            name=f"{partition_name}{priority_path}",
-                            offset=0,
-                            size=len(file_data),
-                            data=file_data,
-                            section_type="config",
-                        ))
+                        sections.append(
+                            FirmwareSection(
+                                name=f"{partition_name}{priority_path}",
+                                offset=0,
+                                size=len(file_data),
+                                data=file_data,
+                                section_type="config",
+                            )
+                        )
 
         return sections
 
     def _unpack_fallback(self, data: bytes, path: Path) -> UnpackResult:
         """Fallback for unrecognized partition format."""
         return UnpackResult(
-            sections=[FirmwareSection(
-                name=path.stem,
-                offset=0,
-                size=len(data),
-                data=data,
-                section_type="unknown",
-            )],
-            metadata={"format": "raw_partition"},
+            sections=[
+                FirmwareSection(
+                    name=path.stem,
+                    offset=0,
+                    size=len(data),
+                    data=data,
+                    section_type="unknown",
+                )
+            ],
+            metadata={
+                "format": "raw_partition",
+                "fallback_reason": "unrecognized_filesystem",
+                "filesystem_supported": False,
+            },
         )
 
     def _unpack_raw_android(self, data: bytes, path: Path) -> UnpackResult:
@@ -425,27 +400,31 @@ class AndroidSystemImageFormat(DiskImageFormat):
         Used when the image doesn't have a standard filesystem header at offset 0
         but contains Android content (detected via build.prop markers).
         """
-        sections: list[FirmwareSection] = []
+        embedded_filesystems: list[dict] = []
+        seen_ranges: set[tuple[str, int, int]] = set()
         scan_limit = min(len(data), 256 * 1024 * 1024)
 
         # Scan for embedded ext4 filesystems within the image
         offset = 0
         while offset < scan_limit - 0x440:
-            if data[offset + 0x438:offset + 0x43A] == b'\x53\xEF':
+            if data[offset + 0x438 : offset + 0x43A] == b"\x53\xef":
                 # Found ext4 superblock - try to determine size
                 try:
-                    block_count = struct.unpack_from('<I', data, offset + 0x404)[0]
-                    block_size_log = struct.unpack_from('<I', data, offset + 0x418)[0]
+                    block_count = struct.unpack_from("<I", data, offset + 0x404)[0]
+                    block_size_log = struct.unpack_from("<I", data, offset + 0x418)[0]
                     block_size = 1024 << block_size_log
                     fs_size = block_count * block_size
-                    if 1024 < fs_size < len(data) - offset:
-                        sections.append(FirmwareSection(
-                            name=f"{path.stem}_ext4_{offset:#x}",
-                            offset=offset,
-                            size=min(fs_size, len(data) - offset),
-                            data=data[offset:offset + min(fs_size, len(data) - offset)],
-                            section_type="filesystem",
-                        ))
+                    if 1024 < fs_size <= len(data) - offset:
+                        key = ("ext4", offset, fs_size)
+                        if key not in seen_ranges:
+                            seen_ranges.add(key)
+                            embedded_filesystems.append(
+                                {
+                                    "type": "ext4",
+                                    "offset": offset,
+                                    "size": fs_size,
+                                }
+                            )
                 except Exception:
                     pass
                 offset += 4096
@@ -455,37 +434,46 @@ class AndroidSystemImageFormat(DiskImageFormat):
         # Scan for SquashFS embedded partitions
         sqfs_pos = 0
         while sqfs_pos < scan_limit:
-            sqfs_pos = data.find(b'hsqs', sqfs_pos, scan_limit)
+            sqfs_pos = data.find(b"hsqs", sqfs_pos, scan_limit)
             if sqfs_pos == -1:
                 break
             # SquashFS size is at offset 40 (4 bytes LE)
             if sqfs_pos + 96 < len(data):
                 try:
-                    sq_size = struct.unpack_from('<I', data, sqfs_pos + 40)[0]
-                    if 4096 < sq_size < len(data) - sqfs_pos:
-                        sections.append(FirmwareSection(
-                            name=f"{path.stem}_squashfs_{sqfs_pos:#x}",
-                            offset=sqfs_pos,
-                            size=sq_size,
-                            data=data[sqfs_pos:sqfs_pos + sq_size],
-                            section_type="filesystem",
-                        ))
+                    sq_size = struct.unpack_from("<I", data, sqfs_pos + 40)[0]
+                    if 4096 < sq_size <= len(data) - sqfs_pos:
+                        key = ("squashfs", sqfs_pos, sq_size)
+                        if key not in seen_ranges:
+                            seen_ranges.add(key)
+                            embedded_filesystems.append(
+                                {
+                                    "type": "squashfs",
+                                    "offset": sqfs_pos,
+                                    "size": sq_size,
+                                }
+                            )
                         sqfs_pos += sq_size
                         continue
                 except Exception:
                     pass
             sqfs_pos += 4
 
-        # Add the whole image as a raw section for raw binary scanning
-        sections.append(FirmwareSection(
-            name=path.stem,
-            offset=0,
-            size=len(data),
-            data=data,
-            section_type="raw_android",
-        ))
-
         return UnpackResult(
-            sections=sections,
-            metadata={"format": "android_raw_dump", "partition_name": path.stem},
+            sections=[
+                FirmwareSection(
+                    name=path.stem,
+                    offset=0,
+                    size=len(data),
+                    data=data,
+                    section_type="raw_android",
+                )
+            ],
+            metadata={
+                "format": "android_raw_dump",
+                "partition_name": path.stem,
+                "embedded_filesystems": embedded_filesystems,
+                "fallback_reason": (
+                    "embedded_filesystems" if embedded_filesystems else "raw_android_markers"
+                ),
+            },
         )

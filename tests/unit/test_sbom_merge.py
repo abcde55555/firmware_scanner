@@ -20,7 +20,6 @@ from firmware_scanner.core.config import AnalysisConfig
 from firmware_scanner.core.context import AnalysisContext
 from firmware_scanner.extraction.models import (
     Component,
-    ExtractionMethod,
     VersionConfidence,
 )
 from firmware_scanner.sbom.merge import (

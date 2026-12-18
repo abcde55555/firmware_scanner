@@ -9,10 +9,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from firmware_scanner import __version__
+
 from ..extraction.models import Component
 from .license_compliance import normalize_license
 from .version_semantics import component_package_url, component_release_version
-from firmware_scanner import __version__
 
 _LICENSE_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+-]*$")
 _NON_SPDX_LICENSES = {
@@ -146,15 +147,7 @@ class SPDX3Generator:
         for comp in components:
             purl = component_package_url(comp)
             release_version = component_release_version(comp)
-            package_key = "|".join(
-                (
-                    comp.name,
-                    comp.component_type,
-                    release_version,
-                    purl,
-                    comp.cpe,
-                )
-            )
+            package_key = f"{comp.name}|{comp.component_type}|{release_version}|{purl}|{comp.cpe}"
             occurrence = component_occurrences.get(package_key, 0)
             component_occurrences[package_key] = occurrence + 1
             pkg_uuid = str(

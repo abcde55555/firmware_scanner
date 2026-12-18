@@ -72,9 +72,7 @@ def _parse_state_list(value: str) -> list[str]:
 
 def observed_resolution_states(component: Component) -> list[str]:
     """Return every state value retained as direct or observed evidence."""
-    values: list[str] = []
-    for value in _property_values(component, RESOLUTION_STATE_PROPERTY):
-        values.append(value)
+    values = _property_values(component, RESOLUTION_STATE_PROPERTY)
     for value in _property_values(component, OBSERVED_RESOLUTION_STATES_PROPERTY):
         values.extend(_parse_state_list(value))
     return list(dict.fromkeys(values))

@@ -5,8 +5,8 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
-from ..extension_api import DiskImageFormat
 from ...extraction.models import UnpackResult
+from ..extension_api import DiskImageFormat
 
 
 class AndroidBootImageFormat(DiskImageFormat):

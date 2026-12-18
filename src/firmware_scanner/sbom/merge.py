@@ -105,11 +105,13 @@ def merge_cyclonedx_boms(
                 depends_on = dependency.get("dependsOn", [])
                 if not isinstance(depends_on, list):
                     depends_on = []
-                mapped_targets = [
-                    local_refs[target]
-                    for target in depends_on
-                    if isinstance(target, str) and isinstance(local_refs.get(target), str)
-                ]
+                mapped_targets: list[str] = []
+                for target in depends_on:
+                    if not isinstance(target, str):
+                        continue
+                    mapped_target = local_refs.get(target)
+                    if isinstance(mapped_target, str):
+                        mapped_targets.append(mapped_target)
                 if mapped_targets:
                     bucket = merged_dependencies.setdefault(mapped_ref, [])
                     for target in mapped_targets:

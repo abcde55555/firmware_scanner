@@ -1643,6 +1643,35 @@ def _print_android_coverage(result) -> None:
     console.print(line)
 
 
+def _scan_embedded_ext4(
+    embedded_data: bytes,
+    label: str,
+    config: AnalysisConfig,
+    source_manifest: dict | None,
+    image_sha256: str,
+    context: AnalysisContext,
+) -> list:
+    from ..android.ext4_reader import Ext4Reader
+
+    reader = Ext4Reader(embedded_data)
+    if not reader.is_valid():
+        return []
+    try:
+        scanner = _new_android_scanner(
+            reader, config, source_manifest, image_sha256
+        )
+        result = scanner.scan()
+        _store_android_build_info(context, result)
+        _print_android_coverage(result)
+        if result.components:
+            console.print(
+                f"    Found {len(result.components)} components in {label}"
+            )
+        return result.components
+    except Exception:  # noqa: BLE001 - continue with legacy section fallback
+        return []
+
+
 def _run_android_system_scan(data: bytes, unpack_result, config: AnalysisConfig, context: AnalysisContext) -> list:
     """Run Android-specific filesystem scanning when an Android system image is detected."""
     import hashlib
@@ -1725,8 +1754,34 @@ def _run_android_system_scan(data: bytes, unpack_result, config: AnalysisConfig,
             except Exception as e:
                 console.print(f"    YAFFS2 scan failed: {e}")
 
-    # Try embedded filesystem sections from the unpacker
+    # Try embedded ext4 ranges recorded by the unpacker. Slice only one
+    # candidate at a time so raw images are never duplicated in full.
     components = []
+    for index, embedded in enumerate(
+        unpack_result.metadata.get("embedded_filesystems", [])
+    ):
+        if not isinstance(embedded, dict) or embedded.get("type") != "ext4":
+            continue
+        offset = int(embedded.get("offset", 0))
+        size = int(embedded.get("size", 0))
+        if offset < 0 or size <= 0 or offset + size > len(raw_data):
+            continue
+        embedded_name = f"embedded_ext4_{index}_{offset:#x}"
+        console.print(f"    Trying embedded ext4: {embedded_name}...")
+        embedded_data = raw_data[offset : offset + size]
+        components.extend(
+            _scan_embedded_ext4(
+                embedded_data,
+                embedded_name,
+                config,
+                source_manifest,
+                image_sha256,
+                context,
+            )
+        )
+        del embedded_data
+
+    # Legacy unpacker sections remain supported for super-image partitions.
     for section in unpack_result.sections:
         if section.section_type == "filesystem" and len(section.data) > 0x43A:
             if section.data[0x438:0x43A] == b'\x53\xEF':

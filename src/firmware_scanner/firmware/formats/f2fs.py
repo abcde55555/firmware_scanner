@@ -5,8 +5,8 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
-from ..extension_api import DiskImageFormat
 from ...extraction.models import UnpackResult
+from ..extension_api import DiskImageFormat
 
 F2FS_MAGIC = 0xF2F52010
 F2FS_MAGIC_OFFSET = 1024
