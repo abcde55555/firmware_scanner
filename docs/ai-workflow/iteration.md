@@ -40,3 +40,6 @@ allows.
   251 APKs, 186 kernel modules, 538.469 s, 1,027.8 MiB peak RSS.
 - Android 17 build-SBOM alignment: 973 path/name matches, 911 upstream
   resolutions, 42 version conflicts, 26 CPE conflicts, 8 stale build CPEs.
+- Release decision: user accepted the candidate for merge into `origin/main`
+  and release tag `v0.39.0`. The production capability remains single-firmware
+  scanning without build-SBOM fusion.

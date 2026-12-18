@@ -50,6 +50,9 @@ fused into the production SBOM.
 - Android 17 alignment produced 973 path/name matches, 911 upstream
   resolutions, 42 version conflicts, 26 CPE conflicts, and 8 stale build CPE
   candidates without mutating scan BOMs.
+- Release `v0.39.0` contains this accepted work; the production scanner remains
+  a single-firmware SBOM source and build-stage alignment remains evaluation
+  only.
 
 ## Current Gaps
 
@@ -61,5 +64,5 @@ fused into the production SBOM.
   SPDX, and console output.
 - Grype executable is present, but no valid local vulnerability DB is
   installed; the provider reports this condition rather than zero findings.
-- Remote push, merge to `main`, publication, and human acceptance are
-  intentionally untouched.
+- Release assets are produced by the repository's GitHub Actions release
+  workflow after the `v0.39.0` tag is pushed.

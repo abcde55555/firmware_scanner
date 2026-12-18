@@ -19,15 +19,15 @@
   "authority": {
     "source": {
       "date": "2026-12-18",
-      "instruction": "可以，你来规划把所有问题都解决了吧。",
-      "scope": "Plan and implement T001-T004 locally, including the independent AGPL WAIRZ workbench, without pushing or merging into shared main."
+      "instruction": "没问题我觉得可以合一版本远端main,然后打个tag",
+      "scope": "Merge the accepted T001-T004 candidate into origin/main and create release tag v0.39.0."
     },
     "create_chats": false,
     "message_new_chats": false,
     "message_threads": [],
     "worktrees": false,
     "starting_state": null,
-    "local_integration": false
+    "local_integration": true
   },
   "assignments": {
     "T001": {
@@ -37,11 +37,13 @@
       "branch": "codex/erofs-parser-fix",
       "base_sha": "8e4b30bbdf3dacd2eb98182c77c5acb6c17a9fd6",
       "candidate_sha": "766e34f",
-      "status": "READY_FOR_INTEGRATION",
+      "status": "INTEGRATED",
       "report": "docs/ai-workflow/tasks/T001/report-r1.md",
       "integration": {
-        "status": "not_merged_to_main",
-        "user_accepted": false
+        "status": "merged_to_main",
+        "target_ref": "origin/main",
+        "release_tag": "v0.39.0",
+        "user_accepted": true
       }
     },
     "T002": {
@@ -52,11 +54,13 @@
       "base_sha": "8e4b30bbdf3dacd2eb98182c77c5acb6c17a9fd6",
       "candidate_sha": "485c992",
       "follow_up_sha": "8bb113e",
-      "status": "READY_FOR_INTEGRATION",
+      "status": "INTEGRATED",
       "report": "docs/ai-workflow/tasks/T002/report-r1.md",
       "integration": {
-        "status": "not_merged_to_main",
-        "user_accepted": false
+        "status": "merged_to_main",
+        "target_ref": "origin/main",
+        "release_tag": "v0.39.0",
+        "user_accepted": true
       }
     },
     "T003": {
@@ -66,11 +70,13 @@
       "branch": "codex/erofs-parser-fix",
       "base_sha": "8e4b30bbdf3dacd2eb98182c77c5acb6c17a9fd6",
       "candidate_sha": "4a20bcc",
-      "status": "READY_FOR_INTEGRATION",
+      "status": "INTEGRATED",
       "report": "docs/ai-workflow/tasks/T003/report-r1.md",
       "integration": {
-        "status": "not_merged_to_main",
-        "user_accepted": false
+        "status": "merged_to_main",
+        "target_ref": "origin/main",
+        "release_tag": "v0.39.0",
+        "user_accepted": true
       }
     },
     "T004": {
@@ -84,11 +90,13 @@
       "companion_workspace": "/home/kali/Desktop/work/project/wairz-workbench",
       "companion_branch": "main",
       "companion_candidate_sha": "8a86c9f",
-      "status": "READY_FOR_INTEGRATION",
+      "status": "INTEGRATED",
       "report": "docs/ai-workflow/tasks/T004/report-r1.md",
       "integration": {
-        "status": "not_merged_to_main",
-        "user_accepted": false
+        "status": "merged_to_main",
+        "target_ref": "origin/main",
+        "release_tag": "v0.39.0",
+        "user_accepted": true
       }
     }
   }
