@@ -8,6 +8,14 @@
 - Companion commit: `8a86c9f`
 - No remote push or merge to `main` was performed.
 
+## Product Boundary
+
+Confirmed by the user on 2026-12-18: build-stage SPDX data is an external
+reference and evaluation corpus only. The production deliverable remains the
+SBOM produced from scanning a single firmware. `align-build` intentionally
+writes a separate comparison report and does not merge build-SPDX fields into
+the scanner BOM.
+
 ## Delivered
 
 - Core Android unpacking extracts only small bootstrap config files into

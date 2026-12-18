@@ -1,7 +1,8 @@
 # Current Iteration
 
 Goal: resolve the scanner gaps identified by the FireTV Android scan and the
-Android 17 build-SBOM comparison.
+external Android 17 build-SBOM comparison, while keeping single-firmware
+scanning as the only production SBOM source.
 
 ## Work Packages
 
@@ -10,8 +11,9 @@ Android 17 build-SBOM comparison.
 - T002: canonical version-state normalization, conflict preservation, SHA-1
   evidence and development-snapshot classification.
 - T003: SPDX 3 file/relationship fidelity and partition-aware multi-image merge.
-- T004: build-SBOM alignment, Grype provider integration and duplicate-section
-  memory reduction.
+- T004: external build-SBOM evaluation/alignment, Grype provider integration
+  and duplicate-section memory reduction. Build-SBOM alignment is not a
+  production fusion path.
 
 Dependencies: T002 and T003 depend on T001's discovered file inventory; T004
 uses the canonical BOM/evidence output.

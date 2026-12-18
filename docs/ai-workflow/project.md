@@ -4,8 +4,9 @@
 
 Make Firmware Scanner evidence-aware and complete across real Android firmware:
 discover all scannable files, preserve explicit version/identity provenance,
-surface coverage limits, merge multi-image scans, and integrate build-time
-SBOM evidence without overwriting target-observed facts.
+surface coverage limits, and produce a high-quality SBOM from a single firmware
+scan. Build-stage SBOMs are external evaluation references only; they are not
+fused into the production SBOM.
 
 ## Source Index
 
@@ -35,6 +36,10 @@ SBOM evidence without overwriting target-observed facts.
 - T004 adds Android build-SPDX alignment and a local Grype provider in the
   independent AGPL workbench. Missing Grype DBs return
   `provider_unavailable` with null counts and exit code 2.
+- Product boundary (2026-12-18): the production capability is single-firmware
+  scanning into an independent SBOM. Android 17 build-SBOM alignment is an
+  offline quality benchmark/evaluation aid and does not add runtime input or
+  build-stage fields to the production scanner output.
 - Android 17 build SBOM proves `SOURCE -> UPSTREAM` (`VARIANT_OF`) and
   file-level `GENERATED_FROM`/`STATIC_LINK` are valuable build provenance.
 - Core unit suite is at `912 passed, 41 skipped` on final branch head
