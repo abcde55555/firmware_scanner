@@ -21,6 +21,7 @@ from ..extraction.models import Component, ExtractionMethod, VersionConfidence
 from .archive_licenses import ArchiveLicenseEvidence, extract_package_license_evidence
 from .axml import AndroidManifestInfo, AXMLParser
 from .build_prop import AndroidBuildInfo, BuildPropParser
+from .kernel_modules import kernel_module_component, parse_kernel_module
 from .notice_licenses import apply_notice_licenses, parse_notice_licenses
 from .provenance import (
     apply_android_provenance,
@@ -51,6 +52,7 @@ class AndroidScanResult:
     provenance_stats: dict = field(default_factory=dict)
     database_stats: dict = field(default_factory=dict)
     analysis_stats: dict = field(default_factory=dict)
+    coverage: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -125,9 +127,28 @@ BUILD_PROP_PATHS = [
     "/vendor/build.prop",
     "/product/build.prop",
     "/system_ext/build.prop",
+    "/odm/etc/build.prop",
+    "/system_ext/etc/build.prop",
     "/build.prop",
     "/default.prop",
 ]
+
+_BIN_DIRECTORY_NAMES = {"bin", "sbin", "xbin"}
+_AI_MODEL_SUFFIXES = (
+    ".gguf",
+    ".tflite",
+    ".pte",
+    ".onnx",
+    ".safetensors",
+    ".pt",
+    ".pth",
+    ".ckpt",
+    ".rknn",
+    ".mnn",
+)
+_LIB_NAME = re.compile(r"\.so(?:\.\d[\d.]*)?$", re.IGNORECASE)
+_KERNEL_MODULE_NAME = re.compile(r"\.ko$", re.IGNORECASE)
+_COMPRESSED_KERNEL_MODULE_NAME = re.compile(r"\.ko\.(?:gz|xz|zst)$", re.IGNORECASE)
 
 NOTICE_PATHS = [
     "/etc/NOTICE.html.gz",
@@ -154,6 +175,10 @@ class AndroidSystemScanner:
         max_apks: int = 500,
         max_libs: int = 2000,
         max_bins: int = 1000,
+        max_kernel_modules: int = 5000,
+        max_frameworks: int = 2000,
+        max_total_files: int = 100000,
+        max_walk_depth: int = 64,
         source_manifest: dict | None = None,
         image_sha256: str | None = None,
         database_paths: dict[str, str | Path] | None = None,
@@ -163,6 +188,10 @@ class AndroidSystemScanner:
         self._max_apks = max_apks
         self._max_libs = max_libs
         self._max_bins = max_bins
+        self._max_kernel_modules = max_kernel_modules
+        self._max_frameworks = max_frameworks
+        self._max_total_files = max_total_files
+        self._max_walk_depth = max_walk_depth
         self._source_manifest_error = ""
         if source_manifest is not None and not source_manifest_matches_image(
             source_manifest, image_sha256
@@ -214,10 +243,171 @@ class AndroidSystemScanner:
         self._cbom_scan_bytes = 0
         self._aibom_scan_bytes = 0
         self._coverage_warnings: set[str] = set()
+        self._coverage = self._new_coverage()
+        self._discovered_files: list[tuple[str, str]] | None = None
+        self._classified_files: dict[str, list[tuple[str, str]]] | None = None
+        self._scanned_candidate_total = 0
+
+    def _new_coverage(self) -> dict:
+        return {
+            "files_seen": 0,
+            "files_indexed": 0,
+            "directories_seen": 0,
+            "candidate_counts": {},
+            "scanned_counts": {},
+            "skipped_counts": {},
+            "skipped_examples": {},
+            "apk_files_scanned": 0,
+            "lib_files_scanned": 0,
+            "bin_files_scanned": 0,
+            "ko_files_scanned": 0,
+            "framework_files_scanned": 0,
+            "apex_files_scanned": 0,
+            "ai_model_files_scanned": 0,
+            "limits": {
+                "max_apks": self._max_apks,
+                "max_libs": self._max_libs,
+                "max_bins": self._max_bins,
+                "max_kernel_modules": self._max_kernel_modules,
+                "max_frameworks": self._max_frameworks,
+                "max_total_files": self._max_total_files,
+                "max_walk_depth": self._max_walk_depth,
+            },
+            "limit_reached": False,
+            "limits_reached": [],
+            "walk_errors": [],
+            "unsupported_filesystem": [],
+            "fallback_reason": "",
+        }
+
+    def _reset_scan_state(self) -> None:
+        self._coverage = self._new_coverage()
+        self._discovered_files = None
+        self._classified_files = None
+        self._scanned_candidate_total = 0
+        self._coverage_warnings.clear()
+
+    def _mark_limit(self, limit_name: str) -> None:
+        if limit_name not in self._coverage["limits_reached"]:
+            self._coverage["limits_reached"].append(limit_name)
+            limit_value = self._coverage["limits"].get(limit_name, "")
+            self._coverage_warnings.add(
+                f"Android scan limit reached: {limit_name}={limit_value}; "
+                "coverage is incomplete"
+            )
+        self._coverage["limit_reached"] = True
+
+    def _skip(self, reason: str, path: str) -> None:
+        self._coverage["skipped_counts"][reason] = (
+            self._coverage["skipped_counts"].get(reason, 0) + 1
+        )
+        examples = self._coverage["skipped_examples"].setdefault(reason, [])
+        if len(examples) < 10 and path not in examples:
+            examples.append(path)
+
+    def _skip_limit(self, limit_name: str, path: str) -> None:
+        self._mark_limit(limit_name)
+        self._skip(f"limit:{limit_name}", path)
+
+    def _mark_scanned(self, category: str) -> None:
+        key = f"{category}_files_scanned"
+        self._coverage[key] = self._coverage.get(key, 0) + 1
+
+    def _admit_candidate(self, path: str) -> bool:
+        if self._scanned_candidate_total >= self._max_total_files:
+            self._skip_limit("max_total_files", path)
+            return False
+        self._scanned_candidate_total += 1
+        return True
+
+    @staticmethod
+    def _classify_path(path: str, filename: str) -> str:
+        lower = filename.lower()
+        path_lower = path.lower()
+        if lower.endswith(".apk"):
+            return "apk"
+        if lower.endswith((".apex", ".capex")):
+            return "apex"
+        if lower.endswith(".jar"):
+            return "framework"
+        if _LIB_NAME.search(lower):
+            return "lib"
+        if _KERNEL_MODULE_NAME.search(lower):
+            return "ko"
+        if _COMPRESSED_KERNEL_MODULE_NAME.search(lower):
+            return "compressed_ko"
+        if lower in ("build.prop", "default.prop", "prop.default"):
+            return "build_prop"
+        if any(part in _BIN_DIRECTORY_NAMES for part in path_lower.split("/")[:-1]):
+            return "bin"
+        if lower.endswith(_AI_MODEL_SUFFIXES):
+            return "ai_model"
+        return "other"
+
+    def _discover_files(self) -> list[tuple[str, str]]:
+        if self._discovered_files is not None:
+            return self._discovered_files
+        files: list[tuple[str, str]] = []
+        pending: list[tuple[str, int]] = [("/", 0)]
+        visited: set[str] = set()
+        while pending:
+            directory, depth = pending.pop(0)
+            normalized_directory = directory.rstrip("/") or "/"
+            if normalized_directory in visited:
+                continue
+            visited.add(normalized_directory)
+            self._coverage["directories_seen"] += 1
+            try:
+                entries = self._fs.list_directory(normalized_directory)
+            except Exception as error:  # noqa: BLE001 - record per-directory failures
+                self._coverage["walk_errors"].append(
+                    f"{normalized_directory}: {type(error).__name__}: {error}"
+                )
+                continue
+            for entry in sorted(
+                entries,
+                key=lambda item: str(getattr(item, "name", "")),
+            ):
+                name = str(getattr(entry, "name", ""))
+                if not name or name in {".", ".."} or "/" in name or "\0" in name:
+                    continue
+                full_path = (
+                    f"/{name}"
+                    if normalized_directory == "/"
+                    else f"{normalized_directory}/{name}"
+                )
+                has_explicit_type = hasattr(entry, "is_file") or hasattr(entry, "is_dir")
+                is_dir = bool(getattr(entry, "is_dir", False))
+                is_file = bool(getattr(entry, "is_file", False))
+                if not has_explicit_type:
+                    is_file = True
+                if is_dir:
+                    if depth >= self._max_walk_depth:
+                        self._skip_limit("max_walk_depth", full_path)
+                        continue
+                    pending.append((full_path, depth + 1))
+                elif is_file:
+                    files.append((full_path, name))
+        self._discovered_files = files
+        self._coverage["files_seen"] = len(files)
+        self._coverage["files_indexed"] = len(files)
+        classified: dict[str, list[tuple[str, str]]] = {}
+        for path, filename in files:
+            classified.setdefault(self._classify_path(path, filename), []).append(
+                (path, filename)
+            )
+        self._classified_files = classified
+        return files
+
+    def _candidate_files(self, category: str) -> list[tuple[str, str]]:
+        self._discover_files()
+        assert self._classified_files is not None
+        return list(self._classified_files.get(category, []))
 
     def scan(self) -> AndroidScanResult:
         """Perform full Android system scan."""
         result = AndroidScanResult()
+        self._reset_scan_state()
 
         if not self._fs.is_valid():
             result.warnings.append("Filesystem reader is not valid")
@@ -232,24 +422,21 @@ class AndroidSystemScanner:
         # 2. Scan APEX mainline modules
         apex_components = self._scan_apex_modules()
         result.components.extend(apex_components)
-        result.apex_count = sum(
-            any(
-                p.get("name") == "firmware:version:kind"
-                and p.get("value") == "android-version-code"
-                for p in c.properties
-            )
-            for c in apex_components
-        )
+        result.apex_count = self._coverage["apex_files_scanned"]
 
         # 3. Scan APKs and embedded Maven libraries
         apk_components = self._scan_apks()
         result.components.extend(apk_components)
-        result.apk_count = len(apk_components)
+        result.apk_count = self._coverage["apk_files_scanned"]
 
         # 4. Scan native libraries (with path isolation)
         lib_components = self._scan_native_libs()
         result.components.extend(lib_components)
-        result.lib_count = len(lib_components)
+        result.lib_count = self._coverage["lib_files_scanned"]
+
+        # 4b. Kernel modules are ELF objects with .modinfo, not release libraries.
+        ko_components = self._scan_kernel_modules()
+        result.components.extend(ko_components)
 
         # Build library version map to resolve dynamically linked frontend binaries (e.g. sqlite3 -> libsqlite.so)
         lib_version_map: dict[str, str] = {}
@@ -270,7 +457,7 @@ class AndroidSystemScanner:
         # 5. Scan executables
         bin_components = self._scan_executables(lib_version_map)
         result.components.extend(bin_components)
-        result.bin_count = len(bin_components)
+        result.bin_count = self._coverage["bin_files_scanned"]
 
         # 6. Scan framework JARs (and embedded Maven libraries)
         framework_components = self._scan_framework_jars()
@@ -332,6 +519,21 @@ class AndroidSystemScanner:
             }
         )
         result.analysis_stats = analysis_stats
+        self._coverage["candidate_counts"] = {
+            category: len(items)
+            for category, items in sorted((self._classified_files or {}).items())
+            if category != "other"
+        }
+        self._coverage["scanned_counts"] = {
+            "apk": self._coverage["apk_files_scanned"],
+            "lib": self._coverage["lib_files_scanned"],
+            "bin": self._coverage["bin_files_scanned"],
+            "ko": self._coverage["ko_files_scanned"],
+            "framework": self._coverage["framework_files_scanned"],
+            "apex": self._coverage["apex_files_scanned"],
+            "ai_model": self._coverage["ai_model_files_scanned"],
+        }
+        result.coverage = self._coverage
         return result
 
     @staticmethod
@@ -357,10 +559,17 @@ class AndroidSystemScanner:
         return not version_kind.startswith(("estimated-", "parent-package-"))
 
     def _scan_build_props(self) -> AndroidBuildInfo:
-        """Find and parse all build.prop files, merging into one info object."""
+        """Parse every discovered build.prop/default.prop file in one pass."""
         merged_info = AndroidBuildInfo()
+        ordered_paths: list[str] = []
+        for path in BUILD_PROP_PATHS:
+            if self._fs.exists(path) and path not in ordered_paths:
+                ordered_paths.append(path)
+        for path, _filename in self._candidate_files("build_prop"):
+            if path not in ordered_paths:
+                ordered_paths.append(path)
 
-        for prop_path in BUILD_PROP_PATHS:
+        for prop_path in ordered_paths:
             data = self._fs.read_file(prop_path, max_size=64 * 1024)
             if data:
                 info = self._build_prop_parser.parse(data)
@@ -518,37 +727,57 @@ class AndroidSystemScanner:
     def _scan_apex_modules(self) -> list[Component]:
         """Scan APEX packages for mainline modules, versionCodes, and bundled libraries."""
         components: list[Component] = []
-        seen_names: set[str] = set()
+        candidate_paths: list[str] = []
+        for path, _filename in self._candidate_files("apex"):
+            if path not in candidate_paths:
+                candidate_paths.append(path)
 
+        # Keep compatibility with lightweight test readers and plugin readers
+        # whose list_directory implementation does not expose a root walk.
+        legacy_paths: list[str] = []
         for dir_path in APEX_DIRECTORIES:
             if not self._fs.exists(dir_path):
                 continue
             entries = self._fs.list_directory(dir_path)
             for entry in entries:
-                if not entry.name.endswith((".apex", ".capex")):
+                name = str(getattr(entry, "name", ""))
+                if not name.lower().endswith((".apex", ".capex")):
                     continue
-                if entry.name in seen_names:
-                    continue
-                seen_names.add(entry.name)
+                full_path = f"{dir_path.rstrip('/')}/{name}"
+                legacy_paths.append(full_path)
+        legacy_names = {Path(path).name for path in legacy_paths}
+        candidate_paths = [
+            path
+            for path in candidate_paths
+            if not (path.count("/") == 1 and path[1:] in legacy_names)
+        ]
+        for full_path in legacy_paths:
+            if full_path not in candidate_paths:
+                candidate_paths.append(full_path)
 
-                full_path = f"{dir_path.rstrip('/')}/{entry.name}"
-                if self._fs.file_size(full_path) > 64 * 1024 * 1024:
-                    self._coverage_warnings.add(
-                        f"APEX archive exceeds the 64 MiB read limit: {full_path}"
-                    )
-                    continue
-                data = self._fs.read_file(full_path, max_size=64 * 1024 * 1024)
-                if not data or data[:2] != b"PK":
-                    continue
+        for full_path in sorted(candidate_paths):
+            if not self._admit_candidate(full_path):
+                continue
+            if self._fs.file_size(full_path) > 64 * 1024 * 1024:
+                message = f"APEX archive exceeds the 64 MiB read limit: {full_path}"
+                self._coverage_warnings.add(message)
+                self._skip("read_limit:apex_64MiB", full_path)
+                continue
+            data = self._fs.read_file(full_path, max_size=64 * 1024 * 1024)
+            if not data or data[:2] != b"PK":
+                self._skip("invalid_apex_archive", full_path)
+                continue
+            self._mark_scanned("apex")
+            entry_name = Path(full_path).name
 
-                from .apex_payload import scan_apex_payload
+            from .apex_payload import scan_apex_payload
 
-                payload_result = scan_apex_payload(data, full_path, self._binary_inventory())
-                components.extend(payload_result.components)
-                self._coverage_warnings.update(payload_result.warnings)
+            payload_result = scan_apex_payload(data, full_path, self._binary_inventory())
+            components.extend(payload_result.components)
+            self._coverage_warnings.update(payload_result.warnings)
 
-                try:
-                    zf = zipfile.ZipFile(io.BytesIO(data))
+            try:
+                with zipfile.ZipFile(io.BytesIO(data)) as zf:
                     manifest_info = None
                     if "AndroidManifest.xml" in zf.namelist():
                         if zf.getinfo("AndroidManifest.xml").file_size <= 8 * 1024 * 1024:
@@ -564,94 +793,81 @@ class AndroidSystemScanner:
                         so_matches = re.findall(rb"([a-zA-Z0-9_\-\.]+\.so)", pb_data)
                         bundled_libs = [m.decode("ascii", errors="ignore") for m in so_matches]
 
-                    zf.close()
+                pkg_name = (
+                    manifest_info.package_name
+                    if manifest_info and manifest_info.package_name
+                    else entry_name.rsplit(".", 1)[0]
+                )
+                version_str = ""
+                if manifest_info and manifest_info.version_code:
+                    version_str = str(manifest_info.version_code)
+                elif manifest_info and manifest_info.version_name:
+                    version_str = manifest_info.version_name
 
-                    pkg_name = (
-                        manifest_info.package_name
-                        if manifest_info and manifest_info.package_name
-                        else entry.name.rsplit(".", 1)[0]
-                    )
-                    version_str = ""
-                    if manifest_info and manifest_info.version_code:
-                        version_str = str(manifest_info.version_code)
-                    elif manifest_info and manifest_info.version_name:
-                        version_str = manifest_info.version_name
+                purl = (
+                    f"pkg:generic/{pkg_name}@{version_str}"
+                    if version_str
+                    else f"pkg:generic/{pkg_name}"
+                )
+                desc_parts = [f"APEX Mainline module at {full_path}"]
+                if version_str:
+                    desc_parts.append(f"versionCode={version_str}")
+                if bundled_libs:
+                    desc_parts.append(f"Bundled libs: {', '.join(bundled_libs[:5])}")
 
-                    purl = (
-                        f"pkg:generic/{pkg_name}@{version_str}"
-                        if version_str
-                        else f"pkg:generic/{pkg_name}"
+                components.append(
+                    Component(
+                        name=pkg_name,
+                        component_type="application",
+                        resolved_version=version_str,
+                        purl=purl,
+                        description=" | ".join(desc_parts),
+                        properties=[
+                            {"name": "firmware:evidence:location", "value": full_path},
+                            {"name": "firmware:version:kind", "value": "android-version-code"},
+                        ],
+                        versions=[
+                            VersionConfidence(
+                                version=version_str if version_str else "",
+                                confidence=0.95 if version_str else 0.70,
+                                method=ExtractionMethod.MANIFEST_BINARY,
+                                evidence=f"APEX package at {full_path}",
+                            )
+                        ],
                     )
-                    desc_parts = [f"APEX Mainline module at {full_path}"]
-                    if version_str:
-                        desc_parts.append(f"versionCode={version_str}")
-                    if bundled_libs:
-                        desc_parts.append(f"Bundled libs: {', '.join(bundled_libs[:5])}")
-
-                    components.append(
-                        Component(
-                            name=pkg_name,
-                            component_type="application",
-                            resolved_version=version_str,
-                            purl=purl,
-                            description=" | ".join(desc_parts),
-                            properties=[
-                                {"name": "firmware:evidence:location", "value": full_path},
-                                {"name": "firmware:version:kind", "value": "android-version-code"},
-                            ],
-                            versions=[
-                                VersionConfidence(
-                                    version=version_str if version_str else "",
-                                    confidence=0.95 if version_str else 0.70,
-                                    method=ExtractionMethod.MANIFEST_BINARY,
-                                    evidence=f"APEX package at {full_path}",
-                                )
-                            ],
-                        )
-                    )
-                except (
-                    OSError,
-                    ValueError,
-                    zipfile.BadZipFile,
-                    RuntimeError,
-                    EOFError,
-                    zlib.error,
-                ) as exc:
-                    self._coverage_warnings.add(
-                        f"Cannot parse APEX module manifest: {full_path}: {exc}"
-                    )
-                    continue
+                )
+            except (
+                OSError,
+                ValueError,
+                zipfile.BadZipFile,
+                RuntimeError,
+                EOFError,
+                zlib.error,
+            ) as exc:
+                self._coverage_warnings.add(
+                    f"Cannot parse APEX module manifest: {full_path}: {exc}"
+                )
+                continue
 
         return components
 
     def _scan_apks(self) -> list[Component]:
-        """Scan all APK directories and extract package info and embedded libraries."""
+        """Scan every APK discovered in the filesystem image."""
         components: list[Component] = []
         scanned = 0
-
-        for dir_path in APK_DIRECTORIES:
+        for full_path, _filename in self._candidate_files("apk"):
             if scanned >= self._max_apks:
-                break
-            if not self._fs.exists(dir_path):
+                self._skip_limit("max_apks", full_path)
                 continue
-
-            entries = self._fs.list_directory(dir_path)
-            for entry in entries:
-                if scanned >= self._max_apks:
-                    break
-
-                full_path = f"{dir_path.rstrip('/')}/{entry.name}"
-
-                if entry.is_dir:
-                    comps = self._scan_apk_dir(full_path)
-                    if comps:
-                        components.extend(comps)
-                        scanned += 1
-                elif entry.name.lower().endswith(".apk"):
-                    comps = self._scan_single_apk(full_path)
-                    if comps:
-                        components.extend(comps)
-                        scanned += 1
+            if not self._admit_candidate(full_path):
+                continue
+            comps = self._scan_single_apk(full_path)
+            if comps:
+                components.extend(comps)
+                scanned += 1
+                self._mark_scanned("apk")
+            else:
+                self._skip("no_components:apk", full_path)
 
         return components
 
@@ -1069,6 +1285,17 @@ class AndroidSystemScanner:
             )
         return self._fs.read_file(path, max_size=limit)
 
+    def _has_elf_magic(self, path: str) -> bool:
+        try:
+            range_reader = getattr(self._fs, "read_file_range", None)
+            if callable(range_reader):
+                header = range_reader(path, 0, 4)
+            else:
+                header = self._fs.read_file(path, max_size=4)
+        except Exception:  # noqa: BLE001 - unreadable files are recorded by callers
+            return False
+        return bool(header and header[:4] == b"\x7fELF")
+
     def _collect_binary_assets(self, path, data):
         content_key = hashlib.sha256(data).digest()
         cached = self._binary_asset_cache.get(content_key)
@@ -1118,22 +1345,55 @@ class AndroidSystemScanner:
 
     def _scan_native_libs(self) -> list[Component]:
         components = []
-        seen_paths = set()
         scanned = 0
-        for path, filename in self._walk_binary_directories(LIB_DIRECTORIES):
+        for path, filename in self._candidate_files("lib"):
             if scanned >= self._max_libs:
-                break
-            if path in seen_paths or not re.search(
-                r"\.so(?:\.\d[\d.]*)?$", filename, re.IGNORECASE
-            ):
+                self._skip_limit("max_libs", path)
                 continue
-            seen_paths.add(path)
+            if not self._admit_candidate(path):
+                continue
             data = self._read_elf_bytes(path)
             if not data or not data.startswith(b"\x7fELF"):
+                self._skip("not_elf", path)
                 continue
             self._collect_binary_assets(path, data)
             components.extend(self._binary_inventory().extract(data, filename, path))
             scanned += 1
+            self._mark_scanned("lib")
+        return components
+
+    def _scan_kernel_modules(self) -> list[Component]:
+        """Inventory .ko modules and preserve .modinfo identity evidence."""
+        components: list[Component] = []
+        scanned = 0
+        for path, filename in self._candidate_files("compressed_ko"):
+            self._skip("unsupported_compressed_kernel_module", path)
+            self._coverage_warnings.add(
+                f"Compressed kernel module is not decoded yet: {path}"
+            )
+        for path, filename in self._candidate_files("ko"):
+            if scanned >= self._max_kernel_modules:
+                self._skip_limit("max_kernel_modules", path)
+                continue
+            if not self._admit_candidate(path):
+                continue
+            if hasattr(self._fs, "file_size") and self._fs.file_size(path) > 64 * 1024 * 1024:
+                self._coverage_warnings.add(
+                    f"Kernel module exceeds the 64 MiB read limit: {path}"
+                )
+                self._skip("read_limit:ko_64MiB", path)
+                continue
+            data = self._fs.read_file(path, max_size=64 * 1024 * 1024)
+            if not data:
+                self._skip("unreadable", path)
+                continue
+            info = parse_kernel_module(data, filename)
+            if info is None:
+                self._skip("invalid_elf", path)
+                continue
+            components.append(kernel_module_component(data, path, info))
+            scanned += 1
+            self._mark_scanned("ko")
         return components
 
     def _analyze_native_lib(
@@ -1313,106 +1573,148 @@ class AndroidSystemScanner:
     def _scan_executables(self, lib_version_map: dict[str, str] | None = None) -> list[Component]:
         # A similarly named library is not evidence for an executable's release.
         components = []
-        seen_paths = set()
         scanned = 0
-        for path, filename in self._walk_binary_directories(BIN_DIRECTORIES):
+        for path, filename in self._candidate_files("bin"):
             if scanned >= self._max_bins:
-                break
-            if path in seen_paths:
+                self._skip_limit("max_bins", path)
                 continue
-            seen_paths.add(path)
+            if not self._admit_candidate(path):
+                continue
+            if not self._has_elf_magic(path):
+                self._skip("not_elf_executable", path)
+                continue
             data = self._read_elf_bytes(path)
             if not data or not data.startswith(b"\x7fELF"):
+                self._skip("unreadable", path)
                 continue
             self._collect_binary_assets(path, data)
             components.extend(self._binary_inventory().extract(data, filename, path, "application"))
             scanned += 1
+            self._mark_scanned("bin")
         return components
 
     def _scan_framework_jars(self) -> list[Component]:
-        """Scan framework JAR and APK files for component identification and embedded libraries."""
+        """Scan all discovered JARs for framework identity and embedded libraries."""
         components: list[Component] = []
-
+        discovered_framework_paths = {
+            path for path, _filename in self._candidate_files("framework")
+        }
+        legacy_framework_paths: set[str] = set()
+        # Preserve compatibility with lightweight readers that expose only
+        # framework directories rather than a complete root listing.
         for dir_path in FRAMEWORK_DIRECTORIES:
             if not self._fs.exists(dir_path):
                 continue
-
-            entries = self._fs.list_directory(dir_path)
+            try:
+                entries = self._fs.list_directory(dir_path)
+            except Exception:  # noqa: BLE001 - partial readers remain supported
+                continue
             for entry in entries:
-                name_lower = entry.name.lower()
-                if not name_lower.endswith(".jar") and not name_lower.endswith(".apk"):
-                    continue
+                name = str(getattr(entry, "name", ""))
+                if name.lower().endswith(".jar"):
+                    legacy_framework_paths.add(f"{dir_path.rstrip('/')}/{name}")
+        legacy_framework_names = {
+            Path(path).name for path in legacy_framework_paths
+        }
+        candidate_paths = {
+            path
+            for path in discovered_framework_paths
+            if not (
+                path.count("/") == 1
+                and path[1:] in legacy_framework_names
+            )
+        }
+        candidate_paths.update(legacy_framework_paths)
 
-                full_path = f"{dir_path.rstrip('/')}/{entry.name}"
-                try:
-                    with ExitStack() as stack:
-                        if callable(getattr(self._fs, "read_file_range", None)):
-                            from .archive_reader import FilesystemFile
+        scanned = 0
+        for full_path in sorted(candidate_paths):
+            if scanned >= self._max_frameworks:
+                self._skip_limit("max_frameworks", full_path)
+                continue
+            if not self._admit_candidate(full_path):
+                continue
+            entry_name = Path(full_path).name
+            try:
+                with ExitStack() as stack:
+                    if callable(getattr(self._fs, "read_file_range", None)):
+                        from .archive_reader import FilesystemFile
 
-                            handle = stack.enter_context(FilesystemFile(self._fs, full_path))
-                        else:
-                            limit = 128 * 1024 * 1024
-                            if (
-                                callable(getattr(self._fs, "file_size", None))
-                                and self._fs.file_size(full_path) > limit
-                            ):
-                                self._coverage_warnings.add(
-                                    f"Framework archive exceeds 128 MiB fallback limit: {full_path}"
-                                )
-                                continue
-                            jar_data = self._fs.read_file(full_path, max_size=limit)
-                            if not jar_data or jar_data[:2] != b"PK":
-                                continue
-                            handle = stack.enter_context(io.BytesIO(jar_data))
-                        zf = stack.enter_context(zipfile.ZipFile(handle))
-                        jar_name = entry.name.rsplit(".", 1)[0]
-                        match = re.search(r"-V(\d+(?:\.\d+)?)(?:-java)?$", jar_name)
-                        jar_ver = f"V{match.group(1)}" if match else ""
-                        components.append(
-                            Component(
-                                name=f"framework/{jar_name}",
-                                component_type="framework",
-                                resolved_version=jar_ver,
-                                purl=f"pkg:generic/framework/{jar_name}@{jar_ver}"
-                                if jar_ver
-                                else "",
-                                description=f"Framework JAR at {full_path}",
-                                versions=[
-                                    VersionConfidence(
-                                        version=jar_ver,
-                                        confidence=0.90 if jar_ver else 0.60,
-                                        method=(
-                                            ExtractionMethod.MANIFEST_BINARY
-                                            if jar_ver
-                                            else ExtractionMethod.STRING_PATTERN
-                                        ),
-                                        evidence=(
-                                            f"Framework interface {jar_ver}"
-                                            if jar_ver
-                                            else f"Framework JAR at {full_path}"
-                                        ),
-                                    )
-                                ],
+                        handle = stack.enter_context(FilesystemFile(self._fs, full_path))
+                    else:
+                        limit = 128 * 1024 * 1024
+                        if (
+                            callable(getattr(self._fs, "file_size", None))
+                            and self._fs.file_size(full_path) > limit
+                        ):
+                            self._coverage_warnings.add(
+                                f"Framework archive exceeds 128 MiB fallback limit: {full_path}"
                             )
+                            self._skip("read_limit:framework_128MiB", full_path)
+                            continue
+                        jar_data = self._fs.read_file(full_path, max_size=limit)
+                        if not jar_data or jar_data[:2] != b"PK":
+                            self._skip("invalid_framework_archive", full_path)
+                            continue
+                        handle = stack.enter_context(io.BytesIO(jar_data))
+                    zf = stack.enter_context(zipfile.ZipFile(handle))
+                    jar_name = entry_name.rsplit(".", 1)[0]
+                    match = re.search(r"-V(\d+(?:\.\d+)?)(?:-java)?$", jar_name)
+                    jar_ver = f"V{match.group(1)}" if match else ""
+                    components.append(
+                        Component(
+                            name=f"framework/{jar_name}",
+                            component_type="framework",
+                            resolved_version=jar_ver,
+                            purl=f"pkg:generic/framework/{jar_name}@{jar_ver}"
+                            if jar_ver
+                            else "",
+                            description=f"Framework JAR at {full_path}",
+                            versions=[
+                                VersionConfidence(
+                                    version=jar_ver,
+                                    confidence=0.90 if jar_ver else 0.60,
+                                    method=(
+                                        ExtractionMethod.MANIFEST_BINARY
+                                        if jar_ver
+                                        else ExtractionMethod.STRING_PATTERN
+                                    ),
+                                    evidence=(
+                                        f"Framework interface {jar_ver}"
+                                        if jar_ver
+                                        else f"Framework JAR at {full_path}"
+                                    ),
+                                )
+                            ],
+                            properties=[
+                                {
+                                    "name": "firmware:evidence:location",
+                                    "value": full_path,
+                                }
+                            ],
                         )
-                        components.extend(self._extract_embedded_maven_libs(zf, full_path))
-                        components.extend(self._extract_embedded_dex_components(zf, full_path))
-                except (
-                    OSError,
-                    ValueError,
-                    RuntimeError,
-                    zipfile.BadZipFile,
-                    zlib.error,
-                    EOFError,
-                ) as error:
-                    self._coverage_warnings.add(
-                        f"Cannot scan framework archive: {full_path}: {type(error).__name__}"
                     )
+                    components.extend(self._extract_embedded_maven_libs(zf, full_path))
+                    components.extend(self._extract_embedded_dex_components(zf, full_path))
+                    scanned += 1
+                    self._mark_scanned("framework")
+            except (
+                OSError,
+                ValueError,
+                RuntimeError,
+                zipfile.BadZipFile,
+                zlib.error,
+                EOFError,
+                FileNotFoundError,
+            ) as error:
+                self._skip("invalid_framework_archive", full_path)
+                self._coverage_warnings.add(
+                    f"Cannot scan framework archive: {full_path}: {type(error).__name__}"
+                )
 
         return components
 
     def _scan_ai_models(self) -> list[Component]:
-        """Scan common firmware directories for AI/ML model files."""
+        """Scan discovered model files plus legacy magic/header checks."""
         model_dirs = [
             "/system/etc",
             "/system/vendor/etc",
@@ -1424,6 +1726,25 @@ class AndroidSystemScanner:
         ]
         discovered_models = []
         seen_paths: set[str] = set()
+
+        for full_path, filename in self._candidate_files("ai_model"):
+            if not self._admit_candidate(full_path):
+                continue
+            seen_paths.add(full_path)
+            head = self._fs.read_file(full_path, max_size=4096)
+            if not head:
+                self._skip("unreadable", full_path)
+                continue
+            try:
+                size = self._fs.file_size(full_path)
+            except Exception:  # noqa: BLE001 - optional for lightweight readers
+                size = 0
+            self._mark_scanned("ai_model")
+            model = self._aibom_scanner.scan_file_header(
+                full_path, head, size
+            )
+            if model:
+                discovered_models.append(model)
 
         for dir_path in model_dirs:
             if not self._fs.exists(dir_path):
@@ -1443,21 +1764,30 @@ class AndroidSystemScanner:
                     for sub_entry in sub_entries:
                         if sub_entry.is_file:
                             full_sub = f"{sub_path}/{sub_entry.name}"
-                            if full_sub not in seen_paths:
+                            if (
+                                full_sub not in seen_paths
+                                and self._admit_candidate(full_sub)
+                            ):
                                 seen_paths.add(full_sub)
                                 head = self._fs.read_file(full_sub, max_size=4096)
                                 if head:
-                                    sz = self._fs.file_size(full_sub)
+                                    try:
+                                        sz = self._fs.file_size(full_sub)
+                                    except Exception:  # noqa: BLE001
+                                        sz = 0
                                     m = self._aibom_scanner.scan_file_header(full_sub, head, sz)
                                     if m:
                                         discovered_models.append(m)
                 elif entry.is_file:
                     full_path = f"{dir_path.rstrip('/')}/{entry.name}"
-                    if full_path not in seen_paths:
+                    if full_path not in seen_paths and self._admit_candidate(full_path):
                         seen_paths.add(full_path)
                         head = self._fs.read_file(full_path, max_size=4096)
                         if head:
-                            sz = self._fs.file_size(full_path)
+                            try:
+                                sz = self._fs.file_size(full_path)
+                            except Exception:  # noqa: BLE001
+                                sz = 0
                             m = self._aibom_scanner.scan_file_header(full_path, head, sz)
                             if m:
                                 discovered_models.append(m)

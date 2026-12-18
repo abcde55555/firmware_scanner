@@ -22,6 +22,9 @@ class AnalysisConfig(BaseModel):
     android_max_apks: int = 200
     android_max_libs: int = 300
     android_max_total_files: int = 2000
+    android_max_kernel_modules: int = 1000
+    android_max_frameworks: int = 1000
+    android_max_walk_depth: int = 64
     android_max_single_file: int = 64 * 1024 * 1024  # 64MB for large APKs
     android_external_tools_dir: str = ""
     android_source_manifest: str = ""

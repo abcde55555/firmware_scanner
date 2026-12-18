@@ -59,6 +59,16 @@ def analyze(
     deep: bool = typer.Option(True, "--deep/--no-deep", help="Enable deep per-section scanning"),
     android_max_apks: int = typer.Option(500, "--android-max-apks", help="Max APKs to scan in Android images"),
     android_max_libs: int = typer.Option(2000, "--android-max-libs", help="Max native libs to scan in Android images"),
+    android_max_total_files: int = typer.Option(
+        100000,
+        "--android-max-total-files",
+        help="Max classified Android candidate files to scan before reporting a limit",
+    ),
+    android_max_kernel_modules: int = typer.Option(
+        5000,
+        "--android-max-kernel-modules",
+        help="Max kernel modules to scan in Android images",
+    ),
     android_tools_dir: Optional[Path] = typer.Option(None, "--android-tools", help="Dir with Android image tools (simg2img, lpunpack)"),
     android_source_manifest: Optional[Path] = typer.Option(
         None,
@@ -110,6 +120,8 @@ def analyze(
         verbose=verbose,
         android_max_apks=android_max_apks,
         android_max_libs=android_max_libs,
+        android_max_total_files=android_max_total_files,
+        android_max_kernel_modules=android_max_kernel_modules,
         android_external_tools_dir=str(android_tools_dir) if android_tools_dir else "",
         android_source_manifest=str(android_source_manifest) if android_source_manifest else "",
         blintdb_path=str(blint_db) if blint_db else "",
@@ -766,15 +778,44 @@ def _run_analysis(
     result, format_name = unpacker.unpack(data, firmware)
     context.unpack_result = result
     context.metadata["format"] = format_name
+    if result.metadata:
+        context.metadata["image_metadata"] = result.metadata
     if scan_log:
         scan_log.end_stage("format_detection", format=format_name, sections=len(result.sections))
     console.print(f"    Format: {format_name}")
     if result.sections:
         console.print(f"    Sections: {len(result.sections)}")
 
+    if format_name == "F2FS Image":
+        warning = (
+            "Unsupported filesystem: F2FS image contents were not extracted; "
+            "no filesystem-level component claims were produced"
+        )
+        context.warnings.append(warning)
+        context.metadata["os_type"] = "unknown"
+        context.metadata["coverage"] = {
+            "files_seen": 0,
+            "files_indexed": 0,
+            "apk_files_scanned": 0,
+            "lib_files_scanned": 0,
+            "bin_files_scanned": 0,
+            "ko_files_scanned": 0,
+            "limit_reached": False,
+            "limits_reached": [],
+            "skipped_counts": {"unsupported_filesystem": 1},
+            "unsupported_filesystem": [dict(result.metadata)],
+            "fallback_reason": "unsupported_filesystem",
+        }
+        console.print(f"[yellow]    {warning}[/yellow]")
+        return context
+
     # Determine if this is an Android system image
     is_android_system = format_name in (
-        "Android System Image", "Android OTA Payload", "Android Block OTA", "Android Super Image"
+        "Android System Image",
+        "Android OTA Payload",
+        "Android Block OTA",
+        "Android Super Image",
+        "Android Boot Image",
     ) or (
         format_name == "Allwinner Firmware Image"
         and any(
@@ -1507,6 +1548,49 @@ def _find_build_prop_in_raw(data: bytes) -> list:
     return components
 
 
+def _new_android_scanner(
+    reader,
+    config: AnalysisConfig,
+    source_manifest: dict | None,
+    image_sha256: str,
+):
+    from ..android.system_scanner import AndroidSystemScanner
+
+    return AndroidSystemScanner(
+        reader,
+        max_apks=config.android_max_apks,
+        max_libs=config.android_max_libs,
+        max_kernel_modules=config.android_max_kernel_modules,
+        max_frameworks=config.android_max_frameworks,
+        max_total_files=config.android_max_total_files,
+        max_walk_depth=config.android_max_walk_depth,
+        source_manifest=source_manifest,
+        image_sha256=image_sha256,
+        database_paths={
+            "blintdb": config.blintdb_path,
+            "nsrl": config.nsrl_db_path,
+        },
+        verify_database_integrity=config.verify_database_integrity,
+    )
+
+
+def _print_android_coverage(result) -> None:
+    coverage = getattr(result, "coverage", None) or {}
+    if not coverage:
+        return
+    line = (
+        f"    Coverage: {coverage.get('files_seen', 0)} files, "
+        f"{coverage.get('files_indexed', 0)} indexed, "
+        f"{coverage.get('apk_files_scanned', 0)} APKs, "
+        f"{coverage.get('lib_files_scanned', 0)} libs, "
+        f"{coverage.get('bin_files_scanned', 0)} executables, "
+        f"{coverage.get('ko_files_scanned', 0)} kernel modules"
+    )
+    if coverage.get("limit_reached"):
+        line += f" [limits reached: {', '.join(coverage.get('limits_reached', []))}]"
+    console.print(line)
+
+
 def _run_android_system_scan(data: bytes, unpack_result, config: AnalysisConfig, context: AnalysisContext) -> list:
     """Run Android-specific filesystem scanning when an Android system image is detected."""
     import hashlib
@@ -1515,8 +1599,6 @@ def _run_android_system_scan(data: bytes, unpack_result, config: AnalysisConfig,
     from ..android.ext4_reader import Ext4Reader
     from ..android.erofs_reader import ErofsReader
     from ..android.yaffs2_reader import is_yaffs2_image, Yaffs2Reader
-    from ..android.system_scanner import AndroidSystemScanner
-
     _validate_external_databases(config)
     source_manifest = None
     if config.android_source_manifest:
@@ -1543,20 +1625,10 @@ def _run_android_system_scan(data: bytes, unpack_result, config: AnalysisConfig,
         reader = Ext4Reader(raw_data)
         if reader.is_valid():
             try:
-                scanner = AndroidSystemScanner(
-                    reader,
-                    max_apks=config.android_max_apks,
-                    max_libs=config.android_max_libs,
-                    source_manifest=source_manifest,
-                    image_sha256=image_sha256,
-                    database_paths={
-                        "blintdb": config.blintdb_path,
-                        "nsrl": config.nsrl_db_path,
-                    },
-                    verify_database_integrity=config.verify_database_integrity,
-                )
+                scanner = _new_android_scanner(reader, config, source_manifest, image_sha256)
                 result = scanner.scan()
                 _store_android_build_info(context, result)
+                _print_android_coverage(result)
                 if result.components:
                     console.print(f"    ext4 scan: {result.apk_count} APKs, {result.lib_count} libs, {result.apex_count} APEX modules")
                     return result.components
@@ -1571,20 +1643,10 @@ def _run_android_system_scan(data: bytes, unpack_result, config: AnalysisConfig,
         reader = ErofsReader(raw_data)
         if reader.is_valid():
             try:
-                scanner = AndroidSystemScanner(
-                    reader,
-                    max_apks=config.android_max_apks,
-                    max_libs=config.android_max_libs,
-                    source_manifest=source_manifest,
-                    image_sha256=image_sha256,
-                    database_paths={
-                        "blintdb": config.blintdb_path,
-                        "nsrl": config.nsrl_db_path,
-                    },
-                    verify_database_integrity=config.verify_database_integrity,
-                )
+                scanner = _new_android_scanner(reader, config, source_manifest, image_sha256)
                 result = scanner.scan()
                 _store_android_build_info(context, result)
+                _print_android_coverage(result)
                 if result.components:
                     console.print(f"    EROFS scan: {result.apk_count} APKs, {result.lib_count} libs")
                     return result.components
@@ -1599,20 +1661,10 @@ def _run_android_system_scan(data: bytes, unpack_result, config: AnalysisConfig,
         reader = Yaffs2Reader(raw_data)
         if reader.is_valid():
             try:
-                scanner = AndroidSystemScanner(
-                    reader,
-                    max_apks=config.android_max_apks,
-                    max_libs=config.android_max_libs,
-                    source_manifest=source_manifest,
-                    image_sha256=image_sha256,
-                    database_paths={
-                        "blintdb": config.blintdb_path,
-                        "nsrl": config.nsrl_db_path,
-                    },
-                    verify_database_integrity=config.verify_database_integrity,
-                )
+                scanner = _new_android_scanner(reader, config, source_manifest, image_sha256)
                 result = scanner.scan()
                 _store_android_build_info(context, result)
+                _print_android_coverage(result)
                 if result.components:
                     console.print(f"    YAFFS2 scan: {result.apk_count} APKs, {result.lib_count} libs")
                     return result.components
@@ -1630,20 +1682,12 @@ def _run_android_system_scan(data: bytes, unpack_result, config: AnalysisConfig,
                 reader = Ext4Reader(section.data)
                 if reader.is_valid():
                     try:
-                        scanner = AndroidSystemScanner(
-                            reader,
-                            max_apks=config.android_max_apks,
-                            max_libs=config.android_max_libs,
-                            source_manifest=source_manifest,
-                            image_sha256=image_sha256,
-                            database_paths={
-                                "blintdb": config.blintdb_path,
-                                "nsrl": config.nsrl_db_path,
-                            },
-                            verify_database_integrity=config.verify_database_integrity,
+                        scanner = _new_android_scanner(
+                            reader, config, source_manifest, image_sha256
                         )
                         result = scanner.scan()
                         _store_android_build_info(context, result)
+                        _print_android_coverage(result)
                         if result.components:
                             console.print(f"    Found {len(result.components)} components in {section.name}")
                             components.extend(result.components)
@@ -1653,6 +1697,27 @@ def _run_android_system_scan(data: bytes, unpack_result, config: AnalysisConfig,
     if components:
         return components
 
+    if not context.metadata.get("coverage"):
+        context.metadata["coverage"] = {
+            "files_seen": 0,
+            "files_indexed": 0,
+            "apk_files_scanned": 0,
+            "lib_files_scanned": 0,
+            "bin_files_scanned": 0,
+            "ko_files_scanned": 0,
+            "limit_reached": False,
+            "limits_reached": [],
+            "skipped_counts": {"filesystem_reader_unavailable": 1},
+            "unsupported_filesystem": [
+                {
+                    "path": str(context.firmware_path),
+                    "format": context.metadata.get("format", ""),
+                    "supported": False,
+                    "reason": "No supported Android filesystem reader matched this image",
+                }
+            ],
+            "fallback_reason": "raw_binary_scan",
+        }
     console.print("    Filesystem-level scan unavailable; raw binary scan will identify components")
     return []
 
@@ -1696,6 +1761,12 @@ def _validate_external_databases(config: AnalysisConfig) -> None:
 def _store_android_build_info(context: AnalysisContext, result) -> None:
     """Store Android build info in context metadata."""
     context.warnings.extend(w for w in result.warnings if w not in context.warnings)
+    coverage = getattr(result, "coverage", None) or {}
+    if coverage:
+        context.metadata["coverage"] = dict(coverage)
+        unsupported = coverage.get("unsupported_filesystem")
+        if unsupported:
+            context.metadata["unsupported_filesystem"] = unsupported
     binfo = result.build_info
     all_props = binfo.all_properties or {}
 
@@ -1753,6 +1824,7 @@ def _store_android_build_info(context: AnalysisContext, result) -> None:
         "all_properties": all_props,
         "database_stats": result.database_stats,
         "analysis_stats": result.analysis_stats,
+        "coverage": coverage,
         "rules": context.metadata.get("rules", {}),
     }
     if result.database_stats:
@@ -1939,6 +2011,8 @@ def _output_json_report(context: AnalysisContext, output: Optional[Path]):
         "database_stats": database_stats,
         "database_provenance": context.metadata.get("database_provenance")
         or database_stats.get("database_provenance", {}),
+        "coverage": context.metadata.get("coverage", {}),
+        "unsupported_filesystem": context.metadata.get("unsupported_filesystem", []),
         "analysis_stats": context.metadata.get("analysis_stats", {}),
         "family_provenance_stats": context.metadata.get("family_provenance_stats", {}),
         "provenance_stats": context.metadata.get("provenance_stats", {}),
@@ -1960,6 +2034,20 @@ def _output_json_report(context: AnalysisContext, output: Optional[Path]):
 def _print_summary(context: AnalysisContext):
     """Print analysis summary table."""
     console.print()
+
+    coverage = context.metadata.get("coverage") or {}
+    if coverage:
+        summary = (
+            f"Coverage: {coverage.get('files_seen', 0)} files seen, "
+            f"{coverage.get('files_indexed', 0)} indexed, "
+            f"{coverage.get('apk_files_scanned', 0)} APKs, "
+            f"{coverage.get('lib_files_scanned', 0)} libs, "
+            f"{coverage.get('bin_files_scanned', 0)} executables, "
+            f"{coverage.get('ko_files_scanned', 0)} kernel modules"
+        )
+        if coverage.get("limit_reached"):
+            summary += f"; limits reached: {', '.join(coverage.get('limits_reached', []))}"
+        console.print(Panel(summary, title="Coverage", style="cyan"))
 
     if context.components:
         table = Table(title="Detected Components")

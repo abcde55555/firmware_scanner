@@ -13,9 +13,11 @@ from .formats.compressed import CompressedFirmwareFormat
 from .formats.apk import APKFormat, GenericZIPFormat
 from .formats.generic_img import GenericImageFormat
 from .formats.allwinner import AllwinnerImageFormat
+from .formats.android_boot import AndroidBootImageFormat
 from .formats.android_system import AndroidSystemImageFormat
 from .formats.android_ota import AndroidPayloadFormat, AndroidBlockOTAFormat
 from .formats.android_super import AndroidSuperImageFormat
+from .formats.f2fs import F2FSImageFormat
 from .formats.flash_fs import CramFSFormat, JFFS2Format
 from .formats.fit_image import FITImageFormat
 from ..extraction.models import UnpackResult
@@ -24,7 +26,9 @@ FORMAT_HANDLERS: list[type[FirmwareFormat]] = [
     ELFFormat,
     APKFormat,
     AndroidSuperImageFormat,
+    AndroidBootImageFormat,
     AndroidSystemImageFormat,
+    F2FSImageFormat,
     AndroidPayloadFormat,
     AndroidBlockOTAFormat,
     AllwinnerImageFormat,

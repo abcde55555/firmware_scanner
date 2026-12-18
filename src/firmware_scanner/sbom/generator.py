@@ -31,6 +31,7 @@ class SBOMGenerator:
             or context.metadata.get("provenance_stats")
             or context.metadata.get("license_stats")
             or context.metadata.get("rules")
+            or context.metadata.get("coverage")
         ):
             android_info = {
                 "database_stats": context.metadata.get("database_stats", {}),
@@ -38,6 +39,7 @@ class SBOMGenerator:
                     "database_provenance", {}
                 ),
                 "analysis_stats": context.metadata.get("analysis_stats", {}),
+                "coverage": context.metadata.get("coverage", {}),
                 "family_provenance_stats": context.metadata.get("family_provenance_stats", {}),
                 "provenance_stats": context.metadata.get("provenance_stats", {}),
                 "license_stats": context.metadata.get("license_stats", {}),
@@ -48,6 +50,7 @@ class SBOMGenerator:
                 key: context.metadata[key]
                 for key in (
                     "database_provenance",
+                    "coverage",
                     "family_provenance_stats",
                     "provenance_stats",
                     "license_stats",
@@ -89,6 +92,7 @@ class SBOMGenerator:
             arch_info=arch_str,
             detected_rtos=context.detected_rtos,
             analysis_warnings=context.warnings,
+            coverage=context.metadata.get("coverage", {}),
         )
 
         return self._spdx3.to_json(bom)

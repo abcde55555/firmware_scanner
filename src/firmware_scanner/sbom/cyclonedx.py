@@ -28,6 +28,23 @@ def _compact_stats(stats: dict[str, Any]) -> dict[str, Any]:
     return compact
 
 
+def _compact_coverage(coverage: dict[str, Any]) -> dict[str, Any]:
+    """Keep bounded coverage counters, limit flags and skip examples."""
+    compact: dict[str, Any] = {}
+    for key, value in coverage.items():
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            compact[key] = value
+        elif isinstance(value, dict):
+            compact[key] = {
+                str(inner_key): inner_value
+                for inner_key, inner_value in value.items()
+                if isinstance(inner_value, (str, int, float, bool))
+            }
+        elif isinstance(value, list):
+            compact[key] = value[:20]
+    return compact
+
+
 class CycloneDXGenerator:
     DEFAULT_SPEC_VERSION = "1.6"
 
@@ -242,6 +259,14 @@ class CycloneDXGenerator:
                 "name": "firmware:analysis:stats",
                 "value": json.dumps(
                     _compact_stats(info["analysis_stats"]),
+                    sort_keys=True,
+                ),
+            })
+        if info.get("coverage"):
+            props.append({
+                "name": "firmware:coverage",
+                "value": json.dumps(
+                    _compact_coverage(info["coverage"]),
                     sort_keys=True,
                 ),
             })

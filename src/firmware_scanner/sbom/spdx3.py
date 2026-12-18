@@ -26,6 +26,7 @@ class SPDX3Generator:
         arch_info: str = "",
         detected_rtos: str = "",
         analysis_warnings: list[str] | None = None,
+        coverage: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Generate an SPDX 3.0.1 JSON-LD Document graph."""
         doc_uuid = str(uuid.uuid4())
@@ -104,6 +105,8 @@ class SPDX3Generator:
             if detected_rtos:
                 desc_parts.append(f"OS/RTOS: {detected_rtos}")
             root_pkg["description"] = " | ".join(desc_parts)
+        if coverage:
+            root_pkg["comment"] = json.dumps({"coverage": coverage}, sort_keys=True)
 
         graph.append(root_pkg)
 
